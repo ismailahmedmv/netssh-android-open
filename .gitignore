@@ -1,0 +1,14 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.jks
+*.keystore
+.idea/
+.DS_Store
+
+# local Claude settings
+.claude/settings.local.json
+
+# fetched by scripts/get-terminal-jar.py
+app/libs/*.jar
