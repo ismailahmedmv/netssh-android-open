@@ -34,6 +34,9 @@ object Secrets {
         prefs.edit().putString(account, Base64.encodeToString(out, Base64.NO_WRAP)).apply()
     }
 
+    /** Stored but can't be decrypted, for example after the Keystore key was lost. */
+    fun unreadable(account: String) = prefs.contains(account) && get(account) == null
+
     fun get(account: String): String? {
         val b = prefs.getString(account, null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return null
         return runCatching {

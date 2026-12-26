@@ -23,13 +23,17 @@ fun newId() = UUID.randomUUID().toString()
 @Serializable data class PortForward(val id: String = newId(), val label: String, val hostId: String, val localPort: Int, val remoteHost: String, val remotePort: Int, val enabled: Boolean = true)
 @Serializable data class Settings(
     val theme: String = "Default", val fontSize: Int = 13, val biometricLock: Boolean = false,
+    val blockScreenshots: Boolean = false,   // this device only, never synced
     val keepScreenOn: Boolean = true, val backspaceCtrlH: Boolean = false,
     val uiStyle: String = "iOS 27", val appearance: String = "System",
+    val sendCrashReports: Boolean = true,   // anonymous crash reports, see CrashReporting.kt
 )
 @Serializable data class Snapshot(
     val hosts: List<Host> = emptyList(), val keys: List<SshKey> = emptyList(), val snippets: List<Snippet> = emptyList(),
     val knownHosts: List<KnownHost> = emptyList(), val forwards: List<PortForward> = emptyList(), val settings: Settings = Settings(),
     val deleted: List<String> = emptyList(),
+    /** Sync v2: group id -> name, so a group made on iOS keeps its id here (hosts store the group by name). */
+    val groups: Map<String, String> = emptyMap(),
 )
 
 object Vault {
@@ -41,10 +45,17 @@ object Vault {
     fun init(ctx: Context) {
         file = File(ctx.filesDir, "vault.json")
         if (file.exists()) runCatching { state.value = json.decodeFromString<Snapshot>(file.readText()) }
+            // Unreadable: the app starts empty and the next change overwrites the file, so keep a copy (one per damaged file, named by its date).
+            .onFailure { runCatching { file.copyTo(File(file.parentFile, "vault-unreadable-${file.lastModified()}.json")) } }
     }
+    /** Called after every change (sync v2 uses it to schedule an automatic sync). */
+    var onChange: (() -> Unit)? = null
     fun update(f: (Snapshot) -> Snapshot) {
+        val before = state.value
         state.value = f(state.value)
         val tmp = File(file.parentFile, "vault.tmp"); tmp.writeText(json.encodeToString(Snapshot.serializer(), state.value)); tmp.renameTo(file)
+        CrashReporting.rememberVaultStrings()
+        if (state.value != before) onChange?.invoke()
     }
     fun upsertHost(h: Host) = update { s -> s.copy(hosts = if (s.hosts.any { it.id == h.id }) s.hosts.map { if (it.id == h.id) h else it } else s.hosts + h) }
     fun deleteHost(id: String) { Secrets.set("host-pw-$id", null); update { s -> s.copy(hosts = s.hosts.filter { it.id != id }, forwards = s.forwards.filter { it.hostId != id }, deleted = s.deleted + id) } }

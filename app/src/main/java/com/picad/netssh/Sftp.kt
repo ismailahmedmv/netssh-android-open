@@ -36,6 +36,7 @@ import java.util.EnumSet
     var busy by remember { mutableStateOf(true) }; var error by remember { mutableStateOf<String?>(null) }
     var menuFor by remember { mutableStateOf<RemoteResourceInfo?>(null) }
     var prompt by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
+    var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
     fun io(block: suspend () -> Unit) = scope.launch { busy = true; error = null; runCatching { block() }.onFailure { error = it.message ?: it.toString() }; busy = false }
     fun load(p: String) = io { val c = sftp ?: return@io
         val (rp, list) = withContext(Dispatchers.IO) { val r = c.canonicalize(p); r to c.ls(r).filter { it.name != "." && it.name != ".." }.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) }
@@ -74,12 +75,15 @@ import java.util.EnumSet
                         DropdownMenu(menuFor == f, { menuFor = null }) {
                             if (!f.isDirectory) DropdownMenuItem({ Text("Download / Share") }, { menuFor = null; download(f) })
                             DropdownMenuItem({ Text("Rename") }, { menuFor = null; prompt = "Rename" to { n -> io { withContext(Dispatchers.IO) { sftp!!.rename(f.path, "$path/$n") }; load(path) } } })
-                            DropdownMenuItem({ Text("Delete") }, { menuFor = null; io { withContext(Dispatchers.IO) { if (f.isDirectory) sftp!!.rmdir(f.path) else sftp!!.rm(f.path) }; load(path) } })
+                            DropdownMenuItem({ Text("Delete") }, { menuFor = null
+                                ask = DeleteQuestion("Delete “${f.name}” from ${s.host.title}?", "The ${if (f.isDirectory) "folder" else "file"} is deleted on the server right away. This can't be undone.") {
+                                    io { withContext(Dispatchers.IO) { if (f.isDirectory) sftp!!.rmdir(f.path) else sftp!!.rm(f.path) }; load(path) } } })
                         } }
                 }
             }
         }
     }
+    DeleteDialog(ask) { ask = null }
     prompt?.let { (t, ok) -> TextPrompt(t, "Name", "", { prompt = null }) { n -> prompt = null; ok(n) } }
 }
 

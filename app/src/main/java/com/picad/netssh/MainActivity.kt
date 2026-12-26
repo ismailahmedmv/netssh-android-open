@@ -34,6 +34,7 @@ class MainActivity : FragmentActivity() {
         Clip.ctx = applicationContext
         enableEdgeToEdge(statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         unlocked = !Vault.s.settings.biometricLock
+        blockScreenshots(Vault.s.settings.blockScreenshots)   // before the first frame
         setContent {
             val st = Vault.state.value.settings
             val sysDark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -50,29 +51,58 @@ class MainActivity : FragmentActivity() {
                     surfaceContainer = p.panel, surfaceContainerHigh = p.panel, surfaceContainerHighest = p.chip, onSurfaceVariant = p.muted, secondaryContainer = p.accent.copy(alpha = .18f), onSecondaryContainer = p.accent)
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize().wallpaper(p), color = Color.Transparent) {
-                    if (!unlocked) LockScreen { authenticate() } else Root()
-                    HostKeyDialog()
+                    if (!unlocked) LockScreen { authenticate() } else {   // dialogs draw above everything, so none while locked
+                        Root(); HostKeyDialog(); SignInDialog(); SyncDeleteQuestion()
+                        LaunchedEffect(Account.link.value) { Account.link.value?.let { Account.link.value = null; Account.handleCallback(it) } }
+                    }
                 }
             }
             val keepOn = Vault.state.value.settings.keepScreenOn && Sessions.open.isNotEmpty()
             LaunchedEffect(keepOn) { if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            val block = Vault.state.value.settings.blockScreenshots
+            LaunchedEffect(block) { blockScreenshots(block) }
         }
         if (!unlocked) authenticate()
-        intent?.data?.let { if (it.scheme == "netssh") Account.handleCallback(it) }
+        // Only a link the user just opened, not the same one again when Android restores the app.
+        if (savedInstanceState == null && intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
+            intent.data?.let { if (it.scheme == "netssh") Account.link.value = it }
     }
+
+    override fun onResume() { super.onResume(); SyncCenter.resumed() }
+    override fun onPause() { super.onPause(); SyncCenter.paused() }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        intent.data?.let { if (it.scheme == "netssh") Account.handleCallback(it) }
+        intent.data?.let { if (it.scheme == "netssh") Account.link.value = it }
     }
+
+    /** Also hides the app in recent apps. Dialogs and menus have their own windows, but Compose copies this flag to them when they open. */
+    private fun blockScreenshots(on: Boolean) = if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
     private fun authenticate() {
         val bm = BiometricManager.from(this)
         val auth = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         if (bm.canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS) { unlocked = true; return }
+        authenticating = true
         BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { unlocked = true }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { authenticating = false; stoppedAt = 0L; unlocked = true }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { authenticating = false }   // stays locked; the Unlock button tries again
         }).authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Unlock NET SSH").setAllowedAuthenticators(auth).build())
+    }
+
+    // ---- Lock again after more than a minute in the background ----
+    private var authenticating = false   // an unlock prompt is open
+    private var stoppedAt = 0L           // when the app left the screen; 0 = it did not
+
+    override fun onStop() { super.onStop(); if (!isChangingConfigurations) stoppedAt = android.os.SystemClock.elapsedRealtime() }
+    override fun onStart() {
+        super.onStart()
+        val away = stoppedAt != 0L && android.os.SystemClock.elapsedRealtime() - stoppedAt > 60_000
+        stoppedAt = 0L
+        if (!away || !Vault.s.settings.biometricLock) return
+        unlocked = false
+        // On older Android the PIN screen itself stops this activity, so never open a second prompt over one still waiting for its answer.
+        if (!authenticating) authenticate()
     }
 }
 
@@ -84,13 +114,31 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+/** False for a moment after [question] appears, so a tap meant for whatever was there before does not answer it. */
+@Composable fun readyToAnswer(question: Any): Boolean {
+    var ready by remember(question) { mutableStateOf(false) }
+    LaunchedEffect(question) { kotlinx.coroutines.delay(600); ready = true }
+    return ready
+}
+
 @Composable fun HostKeyDialog() {
     val p = Sessions.hostKeyPrompt.value ?: return
+    val ready = readyToAnswer(p)
     AlertDialog(onDismissRequest = {},
         title = { Text("Unknown host") },
         text = { Text("The authenticity of ${p.host} can't be established.\n${p.type} fingerprint:\n${p.fingerprint}", fontFamily = FontFamily.Monospace, fontSize = 13.sp) },
-        confirmButton = { TextButton({ p.answer.complete(true); Sessions.hostKeyPrompt.value = null }) { Text("Trust & Save") } },
-        dismissButton = { TextButton({ p.answer.complete(false); Sessions.hostKeyPrompt.value = null }) { Text("Cancel") } })
+        confirmButton = { TextButton({ p.answer.complete(true); Sessions.hostKeyPrompt.value = null }, enabled = ready) { Text("Trust & Save") } },
+        dismissButton = { TextButton({ p.answer.complete(false); Sessions.hostKeyPrompt.value = null }, enabled = ready) { Text("Cancel") } })
+}
+
+@Composable fun SignInDialog() {
+    val q = Account.signInQuestion.value ?: return
+    val ready = readyToAnswer(q)
+    AlertDialog(onDismissRequest = { if (ready) Account.signInQuestion.value = null },
+        title = { Text("Sign in to NET SSH as ${q.email ?: "this account"}?") },
+        text = { Text("Only continue if this is your account. Sync will use it from now on.") },
+        confirmButton = { TextButton({ Account.signInQuestion.value = null; Account.acceptCallback(q.link) }, enabled = ready) { Text("Sign in") } },
+        dismissButton = { TextButton({ Account.signInQuestion.value = null }, enabled = ready) { Text("Cancel") } })
 }
 
 enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {

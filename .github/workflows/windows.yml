@@ -1,0 +1,159 @@
+name: Windows
+
+# Builds NET SSH for Windows and its Microsoft Store package.
+# Started by hand only: Actions > Windows > Run workflow. It never runs on push, on pull requests
+# or on a schedule, and it skips itself while the repository is private, because a private
+# repository's Windows builds use paid minutes.
+#
+# Every run makes a test-signed package, for trying on a PC. The unsigned package for the Store is
+# made only when the repository variables MSIX_IDENTITY_NAME, MSIX_PUBLISHER and
+# MSIX_PUBLISHER_DISPLAY_NAME are set (none is a secret).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            desktop/**/*.gradle.kts
+            desktop/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Check the package manifest and images
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pillow
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python msix/check_manifest.py
+
+      - name: Test
+        run: ./gradlew.bat --console=plain :core:test :terminal:test :app:test
+
+      - name: Build the app
+        run: ./gradlew.bat --console=plain :app:createDistributable
+
+      # The app must still run after 30 seconds and show its window. The screenshot is for a person
+      # to look at: an error dialog also counts as a running app.
+      - name: Start the app
+        run: |
+          New-Item -ItemType Directory -Force build/check | Out-Null
+          $exe = (Resolve-Path "app/build/compose/binaries/main/app/NET SSH/NET SSH.exe").Path
+          Start-Process -FilePath $exe
+          Start-Sleep -Seconds 30
+          try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
+            [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $image.Save((Join-Path $PWD "build/check/screenshot.png"))
+          } catch {
+            "::warning::No screenshot: $($_.Exception.Message)"
+          }
+          $running = @(Get-Process | Where-Object { $_.Path -eq $exe })
+          if (-not $running) { "::error::NET SSH.exe did not stay running"; exit 1 }
+          $titles = @($running | ForEach-Object MainWindowTitle | Where-Object { $_ })
+          "Running, windows: $($titles -join ' | ')"
+          if (-not $titles) { "::warning::NET SSH.exe runs but shows no window. Look at the screenshot." }
+          $running | Stop-Process -Force
+          "- The app started and stayed running for 30 seconds. Look at screenshot.png." >> $env:GITHUB_STEP_SUMMARY
+
+      # Always with the test identity: this package is never for upload.
+      - name: Pack the test package
+        run: ./msix/build-msix.ps1 -TestSign
+
+      - name: Pack the Store package
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          if (-not "$env:MSIX_IDENTITY_NAME$env:MSIX_PUBLISHER$env:MSIX_PUBLISHER_DISPLAY_NAME") {
+            "::notice::No Store package: the MSIX_* repository variables are not set."
+            "- No Store package: the MSIX_* repository variables are not set." >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          ./msix/build-msix.ps1
+
+      - name: List the packages
+        run: |
+          "", "| File | Size | SHA-256 |", "|---|---|---|" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($f in Get-ChildItem build/msix -File) {
+            "| $($f.Name) | $([math]::Round($f.Length / 1MB, 1)) MB | $((Get-FileHash $f.FullName).Hash.ToLower()) |" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: net-ssh-TEST-do-not-upload-to-store
+          path: |
+            desktop/build/msix/*_TEST.msix
+            desktop/build/msix/*.cer
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v6
+        if: ${{ vars.MSIX_IDENTITY_NAME != '' }}
+        with:
+          name: net-ssh-microsoft-store
+          path: |
+            desktop/build/msix/*.msix
+            !desktop/build/msix/*_TEST.msix
+          if-no-files-found: error
+
+      # Last, so that the packages are uploaded whatever it says. A missing kit or no report is a
+      # warning. A failed test fails the run.
+      - name: Windows App Certification Kit
+        timeout-minutes: 15
+        run: |
+          $kit = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10/App Certification Kit/appcert.exe"
+          if (-not (Test-Path $kit)) {
+            "::warning::The Windows App Certification Kit is not on this runner. The package was NOT certified: run the kit on a PC."
+            "", "- Certification kit: NOT RUN (not on this runner)." >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          Import-Certificate -FilePath build/msix/NET-SSH-test-signing.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $package = (Get-ChildItem build/msix/*_TEST.msix).FullName
+          $report = Join-Path $PWD "build/check/certification.xml"
+          & $kit reset
+          & $kit test -appxpackagepath $package -reportoutputpath $report
+          $code = $LASTEXITCODE
+          if (-not (Test-Path $report)) {
+            "::warning::The certification kit made no report (exit code $code). The package was NOT certified: run the kit on a PC."
+            "", "- Certification kit: NO RESULT (exit code $code)." >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          $xml = [xml](Get-Content $report -Raw)
+          $overall = $xml.DocumentElement.GetAttribute("OVERALL_RESULT")
+          "", "- Certification kit: $overall" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($test in $xml.SelectNodes("//TEST")) {
+            $line = "$("$($test.SelectSingleNode('RESULT').InnerText)".Trim()): $($test.GetAttribute('NAME'))"
+            $line
+            if ($line -notmatch '^PASS') { "  - $line" >> $env:GITHUB_STEP_SUMMARY }
+          }
+          if ($overall -eq "FAIL") { "::error::The certification kit found problems: see certification.xml"; exit 1 }
+          if ($overall -ne "PASS") { "::warning::The certification kit says '$overall': see certification.xml" }
+          exit 0
+
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: net-ssh-checks
+          path: desktop/build/check
+          if-no-files-found: warn

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,6 +15,11 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+        // The key for crash reports (CrashReporting.kt). To add your own, make app/sentry.properties with the line dsn=... (git ignores it),
+        // or set SENTRY_DSN in the environment. Without one the app builds, never sends a report and doesn't show the switch.
+        val sentryKey = file("sentry.properties").takeIf { it.exists() }
+            ?.let { f -> Properties().apply { f.inputStream().use { load(it) } }.getProperty("dsn") }
+        buildConfigField("String", "SENTRY_DSN", "\"${System.getenv("SENTRY_DSN") ?: sentryKey ?: ""}\"")
     }
     signingConfigs {
         create("release") {
@@ -39,7 +46,21 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    // Android Lint (built in, free): run with scripts/lint.sh before every major release and after big changes.
+    // New problems fail the build; old ones are listed in lint-baseline.xml until fixed.
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+        baseline = file("lint-baseline.xml")
+        // Accessibility and crash-prone checks count as errors, not warnings.
+        error += setOf("ContentDescription", "ClickableViewAccessibility", "KeyboardInaccessibleWidget", "LabelFor",
+            "SmallSp", "NewApi", "InlinedApi", "MissingPermission", "UnsafeOptInUsageError")
+        // Versions are pinned on purpose and Dependabot reports new ones.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        htmlReport = true
+        xmlReport = false
+    }
     packaging {
         resources { excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/INDEX.LIST", "META-INF/*.kotlin_module") }
     }
@@ -62,5 +83,9 @@ dependencies {
     implementation("com.github.termux.termux-app:terminal-view:v0.118.1") { exclude(group = "com.github.termux.termux-app", module = "terminal-emulator") }
     implementation(files("libs/terminal-emulator-nojni.jar"))
     implementation("androidx.graphics:graphics-path:1.1.0")
+    implementation("com.google.android.gms:play-services-auth:21.3.0")   // Google Drive sign-in for sync v2
+    testImplementation("junit:junit:4.13.2")
+    // Crash reporting only (CrashReporting.kt). Pinned; core only, no NDK, no Gradle plugin.
+    implementation("io.sentry:sentry-android-core:8.68.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

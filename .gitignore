@@ -9,6 +9,11 @@ local.properties
 
 # local Claude settings
 .claude/settings.local.json
+*.log
 
 # fetched by scripts/get-terminal-jar.py
 app/libs/*.jar
+# the Google sign-in client that a release build adds
+google-oauth.properties
+# your own key for crash reports
+app/sentry.properties

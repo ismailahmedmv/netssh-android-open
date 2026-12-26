@@ -11,6 +11,8 @@ class App : Application() {
         Security.insertProviderAt(BouncyCastleProvider(), 1)
         Vault.init(this)
         Secrets.init(this); Account.load()
+        CrashReporting.apply(this)
+        SyncCenter.init(this)
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) seedForTesting()
     }
 

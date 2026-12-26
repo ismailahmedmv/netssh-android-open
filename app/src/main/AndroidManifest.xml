@@ -10,6 +10,8 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_rules"
         android:theme="@style/Theme.NetSSH">
+        <!-- Sentry starts only from CrashReporting.apply(), after the user's setting is read. -->
+        <meta-data android:name="io.sentry.auto-init" android:value="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

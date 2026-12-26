@@ -84,6 +84,11 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
 
 @Composable fun Section(text: String) = Text(text, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp))
 
+@Composable private fun appVersion(): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
+}
+
 // ---------------- Hosts ----------------
 @Composable fun HostsScreen() {
     val v = Vault.state.value
@@ -94,6 +99,8 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
     var group by remember { mutableStateOf<String?>(null) }
     var installFor by remember { mutableStateOf<Host?>(null) }
     installFor?.let { InstallKeyDialog(null, it) { installFor = null } }
+    var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
+    DeleteDialog(ask) { ask = null }
     group?.let { BackHandler { group = null } }
     Scaffold(containerColor = Navy, topBar = { if (group != null) TopTitle(group!!.ifBlank { "Hosts" }, { group = null }) else TopTitle("Hosts") },
         floatingActionButton = { FloatingActionButton({ editing = Host(group = group ?: "") }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add host") } }) { pad ->
@@ -135,8 +142,10 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
                         DropdownMenuItem({ Text("Connect") }, { menuFor = null; Sessions.connect(h) }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) })
                         DropdownMenuItem({ Text("Edit") }, { menuFor = null; editing = h }, leadingIcon = { Icon(Icons.Default.Edit, null) })
                         DropdownMenuItem({ Text("Add SSH key to server") }, { menuFor = null; installFor = h }, leadingIcon = { Icon(Icons.Default.Key, null) })
-                        DropdownMenuItem({ Text("Duplicate") }, { menuFor = null; Vault.upsertHost(h.copy(id = newId(), label = h.title + " copy")) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
-                        DropdownMenuItem({ Text("Delete") }, { menuFor = null; Vault.deleteHost(h.id) }, leadingIcon = { Icon(Icons.Default.Delete, null) })
+                        DropdownMenuItem({ Text("Duplicate") }, { menuFor = null; val c = h.copy(id = newId(), label = h.title + " copy")
+                            Secrets.get(h.passwordAccount)?.let { Secrets.set(c.passwordAccount, it) }   // the password is stored per host id, so copy it too
+                            Vault.upsertHost(c) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
+                        DropdownMenuItem({ Text("Delete") }, { menuFor = null; ask = DeleteQuestion("Delete host “${h.title}”?", "Its saved password is removed too. This can't be undone.") { Vault.deleteHost(h.id) } }, leadingIcon = { Icon(Icons.Default.Delete, null) })
                     }
                 }
             }
@@ -295,6 +304,8 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
     var show by remember { mutableStateOf<SshKey?>(null) }
     var install by remember { mutableStateOf<SshKey?>(null) }
     install?.let { InstallKeyDialog(it, null) { install = null } }
+    var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
+    DeleteDialog(ask) { ask = null }
     Scaffold(containerColor = Navy, topBar = { TopTitle("Keychain") },
         floatingActionButton = { Box {
             FloatingActionButton({ menu = true }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add key") }
@@ -320,7 +331,12 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
             Button({ install = k; show = null }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)) {
                 Icon(Icons.Default.Upload, null); Spacer(Modifier.width(8.dp)); Text("Add to a server") } } },
         confirmButton = { TextButton({ Clip.copy(k.publicKey); show = null }) { Text("Copy public key") } },
-        dismissButton = { TextButton({ Secrets.set(k.secretAccount, null); Secrets.set(k.passphraseAccount, null); Vault.update { s -> s.copy(keys = s.keys.filter { it.id != k.id }, deleted = s.deleted + k.id) }; show = null }) { Text("Delete", color = Color(0xFFFF6B6B)) } }) }
+        dismissButton = { TextButton({
+            show = null
+            val used = when (val n = v.hosts.count { it.keyId == k.id }) { 0 -> ""; 1 -> "1 host uses this key. It will need a saved password instead. "; else -> "$n hosts use this key. They will need a saved password instead. " }
+            ask = DeleteQuestion("Delete key “${k.label}”?", used + "The private key is removed from this phone and can't be recovered.") {
+                Secrets.set(k.secretAccount, null); Secrets.set(k.passphraseAccount, null); Vault.update { s -> s.copy(keys = s.keys.filter { it.id != k.id }, deleted = s.deleted + k.id) } }
+        }) { Text("Delete", color = Color(0xFFFF6B6B)) } }) }
 }
 
 @Composable fun PasteKeyDialog(onDone: () -> Unit) {
@@ -351,10 +367,22 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
         confirmButton = { TextButton({ if (t.isNotBlank()) onOk(t.trim()) }) { Text("OK") } }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
 }
 
+/** Asked before anything the user made is deleted; [delete] runs only after a tap on Delete. */
+class DeleteQuestion(val title: String, val text: String = "This can't be undone.", val delete: () -> Unit)
+
+@Composable fun DeleteDialog(q: DeleteQuestion?, onDone: () -> Unit) {
+    if (q == null) return
+    val ready = readyToAnswer(q)
+    AlertDialog({ if (ready) onDone() }, title = { Text(q.title) }, text = { Text(q.text) },
+        confirmButton = { TextButton({ onDone(); q.delete() }, enabled = ready, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF6B6B))) { Text("Delete") } },
+        dismissButton = { TextButton(onDone, enabled = ready) { Text("Cancel") } })
+}
+
 // ---------------- Snippets ----------------
 @Composable fun SnippetsScreen(runIn: SshSession?, onClose: (() -> Unit)? = null) {
     val v = Vault.state.value
     var edit by remember { mutableStateOf<Snippet?>(null) }
+    var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
     Scaffold(containerColor = Navy, topBar = { TopTitle("Snippets", onClose) },
         floatingActionButton = { FloatingActionButton({ edit = Snippet(name = "", script = "") }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add snippet") } }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
@@ -373,24 +401,30 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
             OutlinedTextField(script, { script = it }, label = { Text("Command") }, minLines = 3, textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace)) } },
             confirmButton = { TextButton({ if (name.isNotBlank() && script.isNotBlank()) { val n = s.copy(name = name.trim(), script = script)
                 Vault.update { st -> st.copy(snippets = if (st.snippets.any { it.id == n.id }) st.snippets.map { if (it.id == n.id) n else it } else st.snippets + n) }; edit = null } }) { Text("Save") } },
-            dismissButton = { TextButton({ Vault.update { st -> st.copy(snippets = st.snippets.filter { it.id != s.id }, deleted = st.deleted + s.id) }; edit = null }) { Text(if (s.name.isEmpty()) "Cancel" else "Delete") } })
+            dismissButton = { if (s.name.isEmpty()) TextButton({ edit = null }) { Text("Cancel") } else TextButton({   // this dialog stays open below the question, so Cancel there loses no edits
+                ask = DeleteQuestion("Delete snippet “${s.name}”?") { Vault.update { st -> st.copy(snippets = st.snippets.filter { it.id != s.id }, deleted = st.deleted + s.id) }; edit = null }
+            }) { Text("Delete") } })
     }
+    DeleteDialog(ask) { ask = null }
 }
 
 // ---------------- Settings ----------------
 @Composable fun SettingsScreen() {
     val v = Vault.state.value; val st = v.settings
     var page by remember { mutableStateOf("") }
-    when (page) { "known" -> { KnownHostsScreen { page = "" }; return }; "fwd" -> { ForwardsScreen { page = "" }; return }; "account" -> { AccountScreen { page = "" }; return } }
+    when (page) { "known" -> { KnownHostsScreen { page = "" }; return }; "fwd" -> { ForwardsScreen { page = "" }; return }; "account" -> { AccountScreen { page = "" }; return }; "sync" -> { SyncScreen { page = "" }; return } }
     fun set(f: (Settings) -> Settings) = Vault.update { it.copy(settings = f(it.settings)) }
     val uri = LocalUriHandler.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Scaffold(containerColor = Navy, topBar = { CompositionLocalProvider(LocalVaultNav provides {}) { TopTitle("Settings") } }) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState())) {
-            Section("Account & Sync")
-            val acct = Account.session.value
-            Row2(if (acct == null) "Sign in to sync" else acct.email.ifBlank { "Signed in" },
-                if (acct == null) "Sync hosts, keys & snippets across iPhone and Android — end-to-end encrypted" else Account.lastSync.value?.let { "Last synced " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "Not synced yet",
-                { Icon(Icons.Default.Sync, null, tint = Accent) }, card = false) { page = "account" }
+            Section("Sync")
+            Row2(if (SyncCenter.provider.value == "gdrive") "Google Drive" else "Sync is off",
+                if (SyncCenter.provider.value == "gdrive") SyncCenter.lastSync.value?.let { "Last synced " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "Not synced yet"
+                else "Keep hosts, keys and snippets the same on all your devices",
+                { Icon(Icons.Default.Sync, null, tint = Accent) }, card = false) { page = "sync" }
+            if (Account.session.value != null) Row2("Old NET SSH account", "Sync no longer uses an account. You can sign out.",
+                { Icon(Icons.Default.AccountCircle, null, tint = Muted) }, card = false) { page = "account" }
             Section("Appearance")
             ChoiceRow("Style", STYLES, st.uiStyle, ::styleLabel) { c -> set { it.copy(uiStyle = c) } }
             ChoiceRow("Mode", APPEARANCES, st.appearance) { c -> set { it.copy(appearance = c) } }
@@ -410,13 +444,17 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
             SwitchRow("Keep screen on during sessions", st.keepScreenOn) { b -> set { it.copy(keepScreenOn = b) } }
             Section("Security")
             SwitchRow("Lock with fingerprint / screen lock", st.biometricLock) { b -> set { it.copy(biometricLock = b) } }
+            SwitchRow("Block screenshots", st.blockScreenshots, "Also hides NET SSH in the recent apps list") { b -> set { it.copy(blockScreenshots = b) } }
+            if (CrashReporting.hasKey) SwitchRow("Send crash reports", st.sendCrashReports, "If NET SSH crashes, send an anonymous report so the bug can be fixed. Reports never include your hosts, usernames, keys, passwords or terminal text.") { b ->
+                set { it.copy(sendCrashReports = b) }; CrashReporting.apply(ctx)
+            }
             Row2("Known Hosts", "${v.knownHosts.size} trusted", { Icon(Icons.Default.Fingerprint, null, tint = Muted) }, card = false) { page = "known" }
             Section("Networking")
             Row2("Port Forwarding", "${v.forwards.size} rules", { Icon(Icons.Default.SwapHoriz, null, tint = Accent) }, card = false) { page = "fwd" }
             Section("About")
-            Row2("Privacy Policy", "No data collected", { Icon(Icons.Default.Shield, null, tint = Cyan) }, card = false) { uri.openUri("https://ismailahmedmv.github.io/netssh/privacy.html") }
+            Row2("Privacy Policy", "How your data is handled", { Icon(Icons.Default.Shield, null, tint = Cyan) }, card = false) { uri.openUri("https://ismailahmedmv.github.io/netssh/privacy.html") }
             Row2("Support", "ismailahmedmv.github.io/netssh", { Icon(Icons.Default.HelpOutline, null, tint = Cyan) }, card = false) { uri.openUri("https://ismailahmedmv.github.io/netssh/support.html") }
-            Text("NET SSH 1.0 · No accounts, no tracking, no AI.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+            Text("NET SSH ${appVersion()} · No tracking, no AI.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
         }
     }
 }
@@ -431,19 +469,22 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
         }
     }
 
-@Composable fun SwitchRow(t: String, on: Boolean, set: (Boolean) -> Unit) =
+@Composable fun SwitchRow(t: String, on: Boolean, subtitle: String? = null, set: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().clickable { set(!on) }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(t, color = Ink, modifier = Modifier.weight(1f)); Switch(on, set)
+        Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(t, color = Ink); if (subtitle != null) Text(subtitle, color = Muted, fontSize = 13.sp) }
+        Switch(on, set)
     }
 
 @Composable fun KnownHostsScreen(onBack: (() -> Unit)?) {
     BackHandler(onBack != null) { onBack?.invoke() }
     val v = Vault.state.value
+    var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
+    DeleteDialog(ask) { ask = null }
     Scaffold(containerColor = Navy, topBar = { TopTitle("Known Hosts", onBack) }) { pad ->
         LazyColumn(Modifier.padding(pad)) {
             if (v.knownHosts.isEmpty()) item { Text("Hosts you trust are listed here.", color = Muted, modifier = Modifier.padding(24.dp)) }
             items(v.knownHosts, key = { it.host }) { k -> Row2(k.host, "${k.type} ${k.fingerprint}", { IconTile(Icons.Default.Fingerprint, Color(0xFF1FB5D6)) },
-                { IconButton({ Vault.update { s -> s.copy(knownHosts = s.knownHosts.filter { it.host != k.host }) } }) { Icon(Icons.Default.Delete, "Remove", tint = Muted) } }) {} }
+                { IconButton({ ask = DeleteQuestion("Delete known host “${k.host}”?") { Vault.update { s -> s.copy(knownHosts = s.knownHosts.filter { it.host != k.host }) } } }) { Icon(Icons.Default.Delete, "Remove", tint = Muted) } }) {} }
         }
     }
 }
@@ -452,13 +493,15 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
     BackHandler(onBack != null) { onBack?.invoke() }
     val v = Vault.state.value
     var add by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
+    DeleteDialog(ask) { ask = null }
     Scaffold(containerColor = Navy, topBar = { TopTitle("Port Forwarding", onBack) },
         floatingActionButton = { FloatingActionButton({ add = true }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add rule") } }) { pad ->
         LazyColumn(Modifier.padding(pad)) {
             item { Text("Local forwarding rules start automatically when you connect to the selected host.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
             items(v.forwards, key = { it.id }) { f -> Row2(f.label.ifBlank { "Rule" }, "localhost:${f.localPort} → ${f.remoteHost}:${f.remotePort} via ${Vault.host(f.hostId)?.title ?: "?"}",
                 { IconTile(Icons.Default.SwapHoriz, Accent) },
-                { IconButton({ Vault.update { s -> s.copy(forwards = s.forwards.filter { it.id != f.id }) } }) { Icon(Icons.Default.Delete, "Delete", tint = Muted) } }) {} }
+                { IconButton({ ask = DeleteQuestion("Delete port forward “${f.label.ifBlank { "localhost:${f.localPort}" }}”?") { Vault.update { s -> s.copy(forwards = s.forwards.filter { it.id != f.id }) } } }) { Icon(Icons.Default.Delete, "Delete", tint = Muted) } }) {} }
         }
     }
     if (add) {
@@ -495,7 +538,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
                 Text("Sign in to sync hosts, keys and snippets across iPhone, Android and more — end-to-end encrypted.", color = Muted, fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
                 if (!SyncConfig.configured) Text("Sync is not available in this build yet.", color = Color(0xFFFF9F0A), fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                AuthButton("Continue with Google", Icons.Default.AccountCircle, SyncConfig.configured && !busy) { uri.openUri(Account.oauthUrl("google")) }
+                AuthButton("Continue with Google", Icons.Default.AccountCircle, SyncConfig.configured && !busy) { Account.signInStarted(); uri.openUri(Account.oauthUrl("google")) }
                 // No Apple button on Android: Apple's web sign-in needs a secret that expires every 6 months.
                 // Accounts made with Apple on iPhone/iPad/Mac can still be reached here with Google or email when the email matches.
                 AuthButton("Continue with Email", Icons.Default.Email, SyncConfig.configured && !busy) { emailDlg = true }

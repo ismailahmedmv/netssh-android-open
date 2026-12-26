@@ -35,6 +35,9 @@ object SyncConfig {
 @Serializable data class SyncPayload(val v: Int = 1, val updatedAt: Long, val hosts: List<SyncHost>, val keys: List<SyncKey>, val snippets: List<SyncSnippet>,
                                      val knownHosts: List<SyncKnown>, val deleted: List<String> = emptyList())
 
+/** A sign-in link that this phone did not ask for, so the user has to agree. [email] is null if the link does not say. */
+data class SignInQuestion(val email: String?, val link: Uri)
+
 object Account {
     val session = mutableStateOf<AuthSession?>(null)
     val status = mutableStateOf("")
@@ -42,6 +45,9 @@ object Account {
     val lastSync = mutableStateOf<Long?>(null)
     /** Sign-in methods linked to this account: provider -> email shown for it. */
     val identities = mutableStateOf<Map<String, String>>(emptyMap())
+    /** A sign-in link that was just opened. It waits here until the app is unlocked, then goes to [handleCallback]. */
+    val link = mutableStateOf<Uri?>(null)
+    val signInQuestion = mutableStateOf<SignInQuestion?>(null)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val main = Handler(Looper.getMainLooper())
 
@@ -73,6 +79,7 @@ object Account {
 
     // ---------- Auth ----------
     fun sendEmailCode(email: String, done: () -> Unit) = bg {
+        signInStarted(email)
         val (c, t) = http("POST", "/auth/v1/otp?redirect_to=" + Uri.encode(SyncConfig.REDIRECT), buildJsonObject { put("email", email); put("create_user", true) }.toString())
         if (c >= 400) throw Exception(err(t)); main.post(done); "Check $email and tap the sign-in link on this phone."
     }
@@ -87,9 +94,29 @@ object Account {
     }
     fun oauthUrl(provider: String): String = "${SyncConfig.URL}/auth/v1/authorize?provider=$provider&redirect_to=${Uri.encode(SyncConfig.REDIRECT)}"
 
-    /** netssh://auth-callback#access_token=…&refresh_token=…&expires_in=… */
-    fun handleCallback(uri: Uri) = bg {
-        val f = (uri.fragment ?: uri.query ?: "").split("&").mapNotNull { it.split("=", limit = 2).takeIf { p -> p.size == 2 } }.associate { it[0] to Uri.decode(it[1]) }
+    /** Notes that a sign-in was started on this phone, for [handleCallback]. [email]: where the link was sent; empty for Google. */
+    fun signInStarted(email: String = "") = Secrets.set("sync-asked", "${System.currentTimeMillis()} $email")
+    private fun askedHere(email: String?): Boolean {
+        val (at, to) = Secrets.get("sync-asked")?.split(" ", limit = 2) ?: return false
+        return System.currentTimeMillis() - at.toLong() in 0..3_600_000 && (to.isEmpty() || to.equals(email, ignoreCase = true))
+    }
+
+    /** netssh://auth-callback#access_token=…&refresh_token=…&expires_in=…
+     *  Anyone can make such a link for their own account, and the next sync would then send this vault there.
+     *  So it only goes through without a question if this phone asked for it within the last hour. */
+    fun handleCallback(uri: Uri) {
+        val token = callbackFields(uri)["access_token"] ?: return acceptCallback(uri)   // no sign-in, only the server's error message
+        // Not verified, so only used to ask and compare. acceptCallback() lets the server check the token.
+        val claims = runCatching { Json.parseToJsonElement(String(java.util.Base64.getUrlDecoder().decode(token.split(".")[1]))).jsonObject }.getOrNull()
+        fun claim(k: String) = (claims?.get(k) as? JsonPrimitive)?.contentOrNull
+        val email = claim("email")?.takeIf { e -> '@' in e && e.length < 255 && e.none { it.isWhitespace() || it.isISOControl() } }
+        val current = session.value
+        if (askedHere(email) && (current == null || current.userId == claim("sub"))) acceptCallback(uri) else signInQuestion.value = SignInQuestion(email, uri)
+    }
+    private fun callbackFields(uri: Uri) =
+        (uri.fragment ?: uri.query ?: "").split("&").mapNotNull { it.split("=", limit = 2).takeIf { p -> p.size == 2 } }.associate { it[0] to Uri.decode(it[1]) }
+    fun acceptCallback(uri: Uri) = bg {
+        val f = callbackFields(uri)
         f["error_description"]?.let { throw Exception(it) }
         val at = f["access_token"] ?: throw Exception("Sign-in was cancelled.")
         val (c, t) = http("GET", "/auth/v1/user", token = at); if (c >= 400) throw Exception(err(t))
@@ -97,6 +124,7 @@ object Account {
         setIdentities(u)
         store(AuthSession(at, f["refresh_token"] ?: "", System.currentTimeMillis() / 1000 + (f["expires_in"]?.toLongOrNull() ?: 3600),
             u["id"]!!.jsonPrimitive.content, u["email"]?.jsonPrimitive?.contentOrNull ?: ""))
+        Secrets.set("sync-asked", null)
         "Signed in"
     }
     private fun acceptTokenResponse(t: String) {
@@ -127,7 +155,7 @@ object Account {
         val (c, t) = http("GET", "/auth/v1/user/identities/authorize?provider=google&skip_http_redirect=true&redirect_to=" + Uri.encode(SyncConfig.REDIRECT), token = token())
         if (c >= 400) throw Exception(err(t))
         val url = Json.parseToJsonElement(t).jsonObject["url"]?.jsonPrimitive?.contentOrNull ?: throw Exception("Could not start linking.")
-        main.post { open(url) }; ""
+        signInStarted(); main.post { open(url) }; ""
     }
     fun signOut() { store(null); identities.value = emptyMap(); Secrets.set("sync-last", null); lastSync.value = null; status.value = "Signed out. Your data stays on this device." }
     fun deleteAccount() = bg {
@@ -170,6 +198,7 @@ object Account {
         val gone = (r.deleted + Vault.s.deleted.map { it.lowercase() }).toSet()
         r.keys.filter { it.id !in gone }.forEach { Secrets.set("key-${it.id}", it.privateKey); Secrets.set("key-pp-${it.id}", it.passphrase) }
         r.hosts.filter { it.id !in gone && it.password != null && Secrets.get("host-pw-${it.id}").isNullOrEmpty() }.forEach { Secrets.set("host-pw-${it.id}", it.password) }
+        val merged = java.util.concurrent.CountDownLatch(1)
         main.post {
             Vault.update { s ->
                 val hosts = (s.hosts + r.hosts.filter { h -> s.hosts.none { it.id.lowercase() == h.id } }.map { Host(it.id, it.label, it.hostname, it.port, it.username, it.keyId, it.jumpHostId, it.group) }).filter { it.id.lowercase() !in gone }.distinctBy { it.id.lowercase() }
@@ -178,7 +207,10 @@ object Account {
                 val known = s.knownHosts + r.knownHosts.filter { k -> s.knownHosts.none { it.host == k.host } }.map { KnownHost(it.host, it.type, it.fingerprint) }
                 s.copy(hosts = hosts, keys = keys, snippets = snippets, knownHosts = known, deleted = gone.toList())
             }
+            merged.countDown()
         }
+        // Wait for the update: the upload re-reads the vault and would otherwise leave out what was just downloaded. Runs on a background thread (bg).
+        if (!merged.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw Exception("Sync could not update this device. Try again.")
     }
 
     fun syncNow() = bg {
@@ -187,7 +219,6 @@ object Account {
         val (c, t) = http("GET", "/rest/v1/vaults?select=blob&user_id=eq.$uid", token = tk); if (c >= 400) throw Exception(err(t))
         val rows = Json.parseToJsonElement(t).jsonArray
         if (rows.isNotEmpty()) merge(json.decodeFromString(SyncPayload.serializer(), decrypt(rows[0].jsonObject["blob"]!!.jsonPrimitive.content, pass, uid)))
-        Thread.sleep(300)   // let the merge land on the main thread before re-reading the vault
         val blob = encrypt(json.encodeToString(SyncPayload.serializer(), localPayload()), pass, uid)
         val (c2, t2) = http("POST", "/rest/v1/vaults", buildJsonObject { put("user_id", uid); put("blob", blob) }.toString(), tk,
             mapOf("Prefer" to "resolution=merge-duplicates,return=minimal"))

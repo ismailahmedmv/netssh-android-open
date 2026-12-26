@@ -6,3 +6,7 @@
 -keepattributes *Annotation*, InnerClasses, Signature
 -keep,includedescriptorclasses class com.picad.netssh.**$$serializer { *; }
 -keepclassmembers class com.picad.netssh.** { *** Companion; kotlinx.serialization.KSerializer serializer(...); }
+
+# Readable crash reports without uploading mapping files: shrink but keep names and line numbers.
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable
