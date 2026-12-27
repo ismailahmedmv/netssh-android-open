@@ -1,0 +1,55 @@
+name: Android on an emulator
+
+# Opens every screen of the Android app on an emulator, takes pictures, tests signing in, files and port forwarding against a
+# throwaway SSH server on the same machine, and taps at random. GitHub's standard Linux machine, free for public repositories.
+# Nothing is signed for release or uploaded to a store, and no secrets are used. The pictures show made-up hosts only.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-uliaw1]
+    paths-ignore: [desktop/**, .github/**]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: ${{ matrix.part }}
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [pictures, checks, core, random]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            *.gradle.kts
+            app/build.gradle.kts
+            gradle/wrapper/gradle-wrapper.properties
+      - name: Fetch the terminal library
+        run: python3 scripts/get-terminal-jar.py
+      - name: Build the app and its tests
+        run: ./gradlew --console=plain -q assembleDebug assembleDebugAndroidTest
+      - name: Run
+        run: scripts/emulator-tests.sh ${{ matrix.part }}
+      - name: Keep the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ matrix.part }}
+          path: build-emulator/
+          if-no-files-found: ignore
+          retention-days: 14

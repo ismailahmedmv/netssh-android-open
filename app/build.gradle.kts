@@ -16,6 +16,7 @@ android {
         // Google Play takes each number once. Test uploads (.github/workflows/play-internal.yml) set their own, higher one.
         versionCode = System.getenv("NETSSH_VERSION_CODE")?.toInt() ?: 2
         versionName = "1.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The key for crash reports (CrashReporting.kt). To add your own, make app/sentry.properties with the line dsn=... (git ignores it),
         // or set SENTRY_DSN in the environment. Without one the app builds, never sends a report and doesn't show the switch.
         val sentryKey = file("sentry.properties").takeIf { it.exists() }
@@ -87,6 +88,12 @@ dependencies {
     implementation("androidx.graphics:graphics-path:1.1.0")
     implementation("com.google.android.gms:play-services-auth:21.3.0")   // Google Drive sign-in for sync v2
     testImplementation("junit:junit:4.13.2")
+    // The tests on an emulator (scripts/emulator-tests.sh)
+    androidTestImplementation(bom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4-accessibility")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
     // Crash reporting only (CrashReporting.kt). Pinned; core only, no NDK, no Gradle plugin.
     implementation("io.sentry:sentry-android-core:8.68.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")

@@ -31,7 +31,7 @@ import javax.swing.JComponent
     val settings = Vault.state.collectAsState().value.settings; val back = Color(themeNamed(settings.theme).bg)
     Column(Modifier.weight(1f)) {
         // The gap at the left leaves the window's edge free for resizing: the Swing view takes every click on it.
-        Box(Modifier.weight(1f).fillMaxWidth().background(back).padding(start = 14.dp, top = 10.dp)) { Terminals(app) }
+        Box(Modifier.weight(1f).fillMaxWidth().background(back).padding(start = 14.dp, top = 10.dp)) { Terminals(app, back) }
         StatusBar(app, t)
     }
     Box(Modifier.width(1.dp).fillMaxHeight().background(Ui.Dark.line))
@@ -39,12 +39,12 @@ import javax.swing.JComponent
 }
 
 /** The Swing terminals. Swing draws over everything in Compose, so while a dialog is open a still picture takes their place. */
-@Composable private fun Terminals(app: App) {
+@Composable private fun Terminals(app: App, back: Color) {
     val covered = app.overlays.value > 0
     val still = remember(covered) { if (covered) picture(app.deck.panel) else null }
     if (still != null) Image(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
     else if (!covered) {
-        SwingPanel({ app.deck.panel }, Modifier.fillMaxSize())
+        SwingPanel(back, { app.deck.panel }, Modifier.fillMaxSize())   // the color shows until Swing has drawn; the default is white
         LaunchedEffect(Unit) { app.active?.view?.focus() }
     }
 }
@@ -64,7 +64,7 @@ private fun picture(c: JComponent): ImageBitmap? {
         @Composable fun Part(text: String, modifier: Modifier = Modifier) = Txt(text, modifier, 12.sp, Ui.Dark.muted, lines = 1)
         Row(Modifier.weight(1f), Arrangement.spacedBy(18.dp)) {
             Part(t.host.address, Modifier.weight(1f, false))
-            Part(Vault.key(t.host.keyId)?.let { "${keyType(it.type)} key" } ?: "Password")
+            Part(Vault.key(t.host.keyId ?: Vault.identity(t.host.identityId)?.keyId)?.let { "${keyType(it.type)} key" } ?: "Password")
             Part("xterm-256color · $columns×$rows")
         }
         when (status) {

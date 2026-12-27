@@ -11,6 +11,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.Composable
 
 /** Two looks (iOS 27 = solid, Liquid Glass = translucent over a colour wallpaper), each light + dark. */
 data class Palette(
@@ -41,7 +44,11 @@ fun paletteFor(style: String, appearance: String, systemDark: Boolean): Palette 
     }
 }
 
-object Look { val p = mutableStateOf(paletteFor("iOS 27", "Dark", true)) }
+object Look {
+    val p = mutableStateOf(paletteFor("iOS 27", "Dark", true))
+    /** Whether the terminal on the screen is light. Null: no terminal. */
+    val terminalLight = mutableStateOf<Boolean?>(null)
+}
 
 val Navy: Color get() = Look.p.value.bg
 val Panel: Color get() = Look.p.value.panel
@@ -54,6 +61,10 @@ val Muted: Color get() = Look.p.value.muted
 val Ink: Color get() = Look.p.value.ink
 val Stroke: Color get() = Look.p.value.stroke
 val Radius: Dp get() = Look.p.value.radius
+/** Errors and Delete buttons. The light red is hard to read on white. */
+val Danger: Color get() = if (Look.p.value.dark) Color(0xFFFF6B6B) else Color(0xFFC62828)
+/** For places with room for one short line, such as the tab bar: grows with the phone's text size, up to [scale]. */
+@Composable fun TextUnit.atMost(scale: Float): TextUnit = this * (scale / LocalDensity.current.fontScale).coerceAtMost(1f)
 val Cyan = Color(0xFF7FE3FF)
 
 /** Draws the Liquid Glass wallpaper (soft colour blobs) or the plain background. */

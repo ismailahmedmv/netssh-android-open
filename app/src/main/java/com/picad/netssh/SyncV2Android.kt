@@ -13,9 +13,9 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 
 object AndroidVaultAdapter : VaultAdapter {
-    private val kinds = setOf("host", "group", "key", "snippet", "forward", "known", "settings")
+    private val kinds = setOf("host", "group", "key", "identity", "snippet", "forward", "known", "settings")
 
-    /** Android can't show identities yet, or remote/dynamic forwards: those records are kept and passed on. */
+    /** Android can't show remote/dynamic forwards: those records are kept and passed on. */
     override fun understands(r: Rec): Boolean = r.kind in kinds &&
         (r.kind != "forward" || r.deleted || (r.data?.get("kind")?.jsonPrimitive?.contentOrNull ?: "local") == "local")
 
@@ -39,7 +39,7 @@ object AndroidVaultAdapter : VaultAdapter {
             out["host/${id(h.id)}"] = buildJsonObject {
                 put("label", h.label); put("hostname", h.hostname); put("port", h.port); put("username", h.username)
                 str("groupId", gid[h.group]); str("keyId", id(h.keyId)); str("jumpHostId", id(h.jumpHostId)); str("startupSnippetId", id(h.startupSnippetId))
-                str("password", Secrets.get(h.passwordAccount))
+                str("password", Secrets.get(h.passwordAccount)); str("identityId", id(h.identityId))
             }
         }
         s.keys.forEach { k ->
@@ -49,6 +49,7 @@ object AndroidVaultAdapter : VaultAdapter {
                 put("label", k.label); put("type", k.type); put("publicKey", k.publicKey); put("privateKey", pk); str("passphrase", Secrets.get(k.passphraseAccount))
             }
         }
+        s.identities.forEach { i -> out["identity/${id(i.id)}"] = buildJsonObject { put("label", i.label); put("username", i.username); str("keyId", id(i.keyId)); str("password", Secrets.get(i.passwordAccount)) } }
         s.snippets.forEach { n -> out["snippet/${id(n.id)}"] = buildJsonObject { put("name", n.name); put("script", n.script) } }
         s.forwards.forEach { f ->
             out["forward/${id(f.id)}"] = buildJsonObject {
@@ -71,6 +72,7 @@ object AndroidVaultAdapter : VaultAdapter {
             val d = r.data
             when (r.kind) {
                 "host" -> Secrets.set("host-pw-${r.id}", if (r.deleted || d == null) null else d.s("password"))
+                "identity" -> Secrets.set("id-pw-${r.id}", if (r.deleted || d == null) null else d.s("password"))
                 "key" -> if (r.deleted || d == null) { Secrets.set("key-${r.id}", null); Secrets.set("key-pp-${r.id}", null) }
                          else { Secrets.set("key-${r.id}", d.s("privateKey")); Secrets.set("key-pp-${r.id}", d.s("passphrase")) }
             }
@@ -101,9 +103,10 @@ object AndroidVaultAdapter : VaultAdapter {
                             val old = s.hosts.firstOrNull { it.id.lowercase() == r.id }
                             Host(id = r.id, label = d!!.s("label") ?: "", hostname = d.s("hostname") ?: "", port = d.i("port", 22), username = d.s("username") ?: "",
                                 keyId = d.s("keyId"), jumpHostId = d.s("jumpHostId"), group = d.s("groupId")?.let { groups[it] } ?: "",
-                                startupSnippetId = d.s("startupSnippetId"), lastConnected = old?.lastConnected)
+                                startupSnippetId = d.s("startupSnippetId"), lastConnected = old?.lastConnected, identityId = d.s("identityId"))
                         } else null))
                         "key" -> s.copy(keys = s.keys.upsert({ it.id }, if (live(r)) SshKey(r.id, d!!.s("label") ?: "", d.s("type") ?: "", d.s("publicKey") ?: "") else null))
+                        "identity" -> s.copy(identities = s.identities.upsert({ it.id }, if (live(r)) Identity(r.id, d!!.s("label") ?: "", d.s("username") ?: "", d.s("keyId")) else null))
                         "snippet" -> s.copy(snippets = s.snippets.upsert({ it.id }, if (live(r)) Snippet(r.id, d!!.s("name") ?: "", d.s("script") ?: "") else null))
                         "forward" -> s.copy(forwards = s.forwards.upsert({ it.id }, if (live(r)) PortForward(r.id, d!!.s("label") ?: "", d.s("hostId") ?: "",
                             d.i("localPort", 8080), d.s("destination") ?: "127.0.0.1", d.i("destinationPort", 80), d.b("enabled", true)) else null))

@@ -37,7 +37,7 @@ class SftpFiles private constructor(private val sftp: SFTPClient) : Closeable {
         }
 
         private fun <T> friendly(what: String, block: () -> T): T = try { block() } catch (e: SshError) { throw e } catch (e: Exception) {
-            val why = if (e is AccessDeniedException) "access to ${e.file} was denied on this computer." else when ((e as? SFTPException)?.statusCode) {
+            val why = if (e is AccessDeniedException) "access to ${e.file} was denied on this device." else when ((e as? SFTPException)?.statusCode) {
                 StatusCode.NO_SUCH_FILE, StatusCode.NO_SUCH_PATH -> "it does not exist."
                 StatusCode.PERMISSION_DENIED, StatusCode.WRITE_PROTECT -> "permission denied."
                 StatusCode.FILE_ALREADY_EXISTS -> "the name is already in use."
@@ -65,14 +65,18 @@ class SftpFiles private constructor(private val sftp: SFTPClient) : Closeable {
     /** Sends [local] to the full path [remote], replacing what is there. [progress] gets (bytes done, total). False: [cancelled] said stop.
      *  A new file that didn't arrive whole is removed again. An existing one is written in place, to keep its owner, permissions and links,
      *  so stopping leaves it cut short: warn before cancelling a replacement. */
-    fun upload(local: File, remote: String, cancelled: () -> Boolean = { false }, progress: (Long, Long) -> Unit = { _, _ -> }): Boolean = friendly("Could not upload ${local.name}") {
+    fun upload(local: File, remote: String, cancelled: () -> Boolean = { false }, progress: (Long, Long) -> Unit = { _, _ -> }): Boolean {
         if (!local.isFile) throw SshError("${local.name} is not a file. Only files can be uploaded.")
+        return upload({ local.inputStream() }, local.length(), remote, cancelled, progress)
+    }
+    /** The same for anything that can be read. [total] is only for [progress]. */
+    fun upload(open: () -> InputStream, total: Long, remote: String, cancelled: () -> Boolean = { false }, progress: (Long, Long) -> Unit = { _, _ -> }): Boolean = friendly("Could not upload ${remote.substringAfterLast('/')}") {
         val isNew = sftp.statExistence(remote) == null
         var opened = false; var whole = false
         try {
-            local.inputStream().use { from ->
+            open().use { from ->
                 sftp.open(remote, EnumSet.of(OpenMode.WRITE, OpenMode.CREAT, OpenMode.TRUNC)).use { rf ->
-                    opened = true; whole = rf.RemoteFileOutputStream(0, 16).use { copy(from, it, local.length(), cancelled, progress) }
+                    opened = true; whole = rf.RemoteFileOutputStream(0, 16).use { copy(from, it, total, cancelled, progress) }
                 }
             }
         } finally { if (opened && !whole && isNew) runCatching { sftp.rm(remote) } }
@@ -81,7 +85,7 @@ class SftpFiles private constructor(private val sftp: SFTPClient) : Closeable {
 
     /** Fetches [remote] into [local], replacing it only once everything has arrived. [progress] gets (bytes done, total). False: [cancelled] said stop. */
     fun download(remote: String, local: File, cancelled: () -> Boolean = { false }, progress: (Long, Long) -> Unit = { _, _ -> }): Boolean = friendly("Could not download ${remote.substringAfterLast('/')}") {
-        if (local.isDirectory) throw SshError("${local.name} is a folder on this computer.")
+        if (local.isDirectory) throw SshError("${local.name} is a folder on this device.")
         val part = File.createTempFile("netssh-", ".part", local.absoluteFile.parentFile)
         try {
             val whole = sftp.open(remote).use { rf ->
