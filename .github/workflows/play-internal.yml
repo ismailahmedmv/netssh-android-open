@@ -1,0 +1,92 @@
+name: Google Play, internal testing only
+
+# Builds the Android app, signs it with the upload key and puts it on Google Play's internal testing track.
+# Nothing here can publish to production or to open or closed testing.
+#
+# - Started by hand only, from the main branch. Pull requests and forks can't start it.
+# - The upload key is in the environment "play-testing", which must allow only the main branch.
+# - No Google key is stored. Google trusts a short-lived token from this repository, this environment and the main branch
+#   (Workload Identity Federation), and the service account can release only to testing tracks.
+# - The app and its libraries are built in the first job, which has no key. The second job runs only scripts/play-internal.py.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: play-internal
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build without the key
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      version-code: ${{ steps.bundle.outputs.version-code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Fetch the terminal library
+        run: python3 scripts/get-terminal-jar.py
+      # Google Play takes each number once, so a new upload needs a new run, not a re-run.
+      - name: Test and build the bundle
+        id: bundle
+        run: |
+          export NETSSH_VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          ./gradlew --console=plain testDebugUnitTest :app:bundleRelease
+          echo "version-code=$NETSSH_VERSION_CODE" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-bundle
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    name: Sign and upload to internal testing
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: play-testing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-bundle
+          path: bundle
+      - name: Sign
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: python3 scripts/play-internal.py sign bundle/app-release.aab
+      # The provider and account names are not secret. They are stored as secrets only to keep them out of the public log.
+      - name: Sign in to Google
+        id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ secrets.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 900s
+          create_credentials_file: false
+      - name: Upload
+        env:
+          PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
+          VERSION_CODE: ${{ needs.build.outputs.version-code }}
+        run: python3 scripts/play-internal.py upload bundle/app-release.aab "$VERSION_CODE"

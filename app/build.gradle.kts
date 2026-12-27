@@ -13,8 +13,9 @@ android {
         applicationId = "com.picad.netssh"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // Google Play takes each number once. Test uploads (.github/workflows/play-internal.yml) set their own, higher one.
+        versionCode = System.getenv("NETSSH_VERSION_CODE")?.toInt() ?: 2
+        versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The key for crash reports (CrashReporting.kt). To add your own, make app/sentry.properties with the line dsn=... (git ignores it),
         // or set SENTRY_DSN in the environment. Without one the app builds, never sends a report and doesn't show the switch.
@@ -38,7 +39,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            // Without the release key the build still works, but its output is unsigned.
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
         }
     }
     compileOptions {
