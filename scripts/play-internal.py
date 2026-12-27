@@ -2,7 +2,8 @@
 """Signs a release bundle and puts it on Google Play's internal testing track. Used by .github/workflows/play-internal.yml.
 
     play-internal.py sign BUNDLE           needs ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD
-    play-internal.py upload BUNDLE CODE    needs PLAY_TOKEN, a Google access token for the Play Developer API
+    play-internal.py upload BUNDLE CODE    needs PLAY_TOKEN, a Google access token for the Play Developer API. NOTES: what's new
+    play-internal.py try BUNDLE CODE       the same checks, but it uploads and changes nothing
 
 It never touches another track, and it stops if Google is reviewing other changes, because publishing would cancel that review.
 Nothing changes on Google Play until the last call, the commit.
@@ -54,7 +55,10 @@ def call(method, path, body=None, data=None, timeout=60):
         sys.exit(f"Google Play answered {error.code}: {text}")
 
 
-def upload(bundle, code):
+def upload(bundle, code, really=True):
+    notes = os.environ.get("NOTES", "").strip()
+    if len(notes) > 500:
+        sys.exit(f"What's new has {len(notes)} characters. Google Play takes 500. Nothing was changed.")
     edits = f"/androidpublisher/v3/applications/{PACKAGE}/edits"
     edit = f"{edits}/{call('POST', edits, body={})['id']}"
 
@@ -64,12 +68,18 @@ def upload(bundle, code):
     used += [b["versionCode"] for b in call("GET", f"{edit}/bundles").get("bundles", [])]
     if used and code <= max(used):
         sys.exit(f"Google Play already has version code {max(used)}, so {code} is too low. Nothing was changed.")
+    if not really:
+        call("DELETE", edit)
+        print(f"Google Play would take version code {code}. Highest so far: {max(used, default=0)}. Nothing was uploaded or changed.")
+        return
 
     sent = call("POST", f"/upload{edit}/bundles?uploadType=media", data=pathlib.Path(bundle).read_bytes(), timeout=600)
     if sent["versionCode"] != code:
         sys.exit(f"The bundle has version code {sent['versionCode']}, not {code}. Nothing was changed.")
-    call("PUT", f"{edit}/tracks/{track}",
-         body={"track": track, "releases": [{"versionCodes": [str(code)], "status": "completed"}]})
+    release = {"versionCodes": [str(code)], "status": "completed"}
+    if notes:
+        release["releaseNotes"] = [{"language": call("GET", f"{edit}/details").get("defaultLanguage", "en-US"), "text": notes}]
+    call("PUT", f"{edit}/tracks/{track}", body={"track": track, "releases": [release]})
     call("POST", f"{edit}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW")
     print(f"Version code {code} is on the internal testing track.")
 
@@ -77,7 +87,7 @@ def upload(bundle, code):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sign"] and len(sys.argv) == 3:
         sign(sys.argv[2])
-    elif sys.argv[1:2] == ["upload"] and len(sys.argv) == 4:
-        upload(sys.argv[2], int(sys.argv[3]))
+    elif sys.argv[1:2] in (["upload"], ["try"]) and len(sys.argv) == 4:
+        upload(sys.argv[2], int(sys.argv[3]), really=sys.argv[1] == "upload")
     else:
         sys.exit(__doc__)

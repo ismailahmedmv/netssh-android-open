@@ -29,6 +29,8 @@ jobs:
             *.gradle.kts
             app/build.gradle.kts
             gradle/wrapper/gradle-wrapper.properties
+      - name: Google Play helper, against a pretend Google Play
+        run: python3 scripts/play_internal_test.py
       - name: Fetch the terminal library
         run: python3 scripts/get-terminal-jar.py
       - name: Tests and debug build

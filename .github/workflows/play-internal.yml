@@ -1,4 +1,5 @@
 name: Google Play, internal testing only
+run-name: ${{ inputs.upload && 'Google Play upload' || 'Google Play try-out, no upload' }}
 
 # Builds the Android app, signs it with the upload key and puts it on Google Play's internal testing track.
 # Nothing here can publish to production or to open or closed testing.
@@ -8,8 +9,20 @@ name: Google Play, internal testing only
 # - No Google key is stored. Google trusts a short-lived token from this repository, this environment and the main branch
 #   (Workload Identity Federation), and the service account can release only to testing tracks.
 # - The app and its libraries are built in the first job, which has no key. The second job runs only scripts/play-internal.py.
+# - The release script starts it with all three inputs. Started by hand, they can stay as they are.
 on:
   workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit to build. It stops if main is at another one
+        type: string
+      notes:
+        description: What's new, for the testers (up to 500 characters)
+        type: string
+      upload:
+        description: Upload. Off = sign, sign in to Google, look, and change nothing
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -28,6 +41,11 @@ jobs:
     outputs:
       version-code: ${{ steps.bundle.outputs.version-code }}
     steps:
+      - name: Is this the commit that was asked for?
+        env:
+          WANTED: ${{ inputs.commit }}
+        run: |
+          [ -z "$WANTED" ] || [ "$WANTED" = "$GITHUB_SHA" ] || { echo "::error::main is at $GITHUB_SHA now. Nothing was built."; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -52,7 +70,7 @@ jobs:
           retention-days: 1
 
   upload:
-    name: Sign and upload to internal testing
+    name: ${{ inputs.upload && 'Sign and upload to internal testing' || 'Sign and look, no upload' }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -73,7 +91,7 @@ jobs:
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: python3 scripts/play-internal.py sign bundle/app-release.aab
+        run: python3 -I scripts/play-internal.py sign bundle/app-release.aab
       # The provider and account names are not secret. They are stored as secrets only to keep them out of the public log.
       - name: Sign in to Google
         id: google
@@ -85,8 +103,11 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
           access_token_lifetime: 900s
           create_credentials_file: false
+          export_environment_variables: false   # the project's name would show in the public log
       - name: Upload
         env:
           PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
           VERSION_CODE: ${{ needs.build.outputs.version-code }}
-        run: python3 scripts/play-internal.py upload bundle/app-release.aab "$VERSION_CODE"
+          NOTES: ${{ inputs.notes }}
+          ACTION: ${{ inputs.upload && 'upload' || 'try' }}
+        run: python3 -I scripts/play-internal.py "$ACTION" bundle/app-release.aab "$VERSION_CODE"
