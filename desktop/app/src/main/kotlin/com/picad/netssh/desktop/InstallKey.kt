@@ -36,12 +36,11 @@ private const val TITLE = "Add SSH key to server"
         busy = true; problem = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { install(h, name, password, k) } }
+            // Saved before the message shows, so that "Key added." is only there once the host has the key too.
+            // Only a key that is known to work, or the host could no longer be reached. The host as it is now: sync may have changed it meanwhile.
+            if (use && result.getOrNull()?.verified == true) app.save { Vault.update { s -> s.copy(hosts = s.hosts.map { if (it.id == h.id) it.copy(keyId = k.id, username = name) else it }) } }
             busy = false
-            result.onFailure { problem = it.message ?: "Something went wrong." }.onSuccess { r ->
-                done = r
-                // Only a key that is known to work, or the host could no longer be reached. The host as it is now: sync may have changed it meanwhile.
-                if (use && r.verified) app.save { Vault.update { s -> s.copy(hosts = s.hosts.map { if (it.id == h.id) it.copy(keyId = k.id, username = name) else it }) } }
-            }
+            result.onFailure { problem = it.message ?: "Something went wrong." }.onSuccess { done = it }
         }
     }
     val edit = !busy && done == null
