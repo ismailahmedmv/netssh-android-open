@@ -13,7 +13,7 @@ class KeyInstallerTest : SshTestBase() {
         KeyInstaller.install(h, "u", "pw", k).let { assertTrue("Key added" in it.message && it.verified, it.message) }
         assertEquals(k.publicKey + "\n", sv.authorized.readText())
         fun mode(f: java.io.File) = PosixFilePermissions.toString(Files.getPosixFilePermissions(f.toPath()))
-        assertEquals("rw-------", mode(sv.authorized)); assertEquals("rwx------", mode(sv.authorized.parentFile))
+        if (!AppDirs.isWindows) { assertEquals("rw-------", mode(sv.authorized)); assertEquals("rwx------", mode(sv.authorized.parentFile)) }   // Windows has no such modes
         // The same key with another comment is still the same key.
         KeyInstaller.install(h, "u", "pw", k.copy(publicKey = k.publicKey.replace("me@pc", "other"))).let { assertTrue("already" in it.message && it.verified, it.message) }
         assertEquals(1, sv.authorized.readLines().size)

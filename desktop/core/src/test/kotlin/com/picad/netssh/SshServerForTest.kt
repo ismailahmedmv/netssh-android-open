@@ -92,12 +92,20 @@ class TestServer(vararg keys: KeyPair = arrayOf(hostKey), password: String? = "p
     private inner class Exec(val line: String) : Streams() {
         override fun start(c: ChannelSession, env: Environment) {
             thread(isDaemon = true) {
-                val p = ProcessBuilder("/bin/sh", "-c", line).directory(home).redirectErrorStream(true).apply { environment()["HOME"] = home.path }.start()
-                p.outputStream.close(); p.inputStream.copyTo(out); out.flush(); exit.onExit(p.waitFor())
+                // The command goes in through stdin: Java can't pass its quotes as an argument on Windows.
+                val p = ProcessBuilder(sh, "-s").directory(home).redirectErrorStream(true).apply { environment()["HOME"] = home.path }.start()
+                p.outputStream.use { it.write((line + "\n").toByteArray()) }; p.inputStream.copyTo(out); out.flush(); exit.onExit(p.waitFor())
             }
         }
     }
-    companion object { val hostKey: KeyPair by lazy { rsaPair() } }
+    companion object {
+        val hostKey: KeyPair by lazy { rsaPair() }
+        /** The shell that runs commands, as on a Linux server. On Windows it is the one of Git for Windows. */
+        private val sh: String by lazy {
+            if (!AppDirs.isWindows) "/bin/sh"
+            else File(System.getenv("ProgramFiles") ?: "C:\\Program Files", "Git\\bin\\sh.exe").also { check(it.exists()) { "These tests need Git for Windows: $it is missing." } }.path
+        }
+    }
 }
 
 /** A fresh vault and made-up secrets for each test, and yes to every unknown key unless [HostKeys.asker] is replaced. */

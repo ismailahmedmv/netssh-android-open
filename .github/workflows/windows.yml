@@ -46,7 +46,7 @@ jobs:
           python msix/check_manifest.py
 
       - name: Test
-        run: ./gradlew.bat --console=plain :core:test :terminal:test :app:test
+        run: ./gradlew.bat --console=plain :core:test :terminal:test :app:test --continue
 
       - name: Build the app
         run: ./gradlew.bat --console=plain :app:createDistributable
@@ -155,5 +155,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: net-ssh-checks
-          path: desktop/build/check
+          path: |
+            desktop/build/check
+            desktop/*/build/reports/tests
           if-no-files-found: warn
