@@ -196,7 +196,7 @@ class FilesTest : PageTest() {
     private fun DesktopComposeUiTest.dialog(button: String) { onAllNodes(hasText(button) and hasClickAction()).onLast().performClick(); waitForIdle() }
 
     @Test fun browsing() {
-        val deep = "a-rather-long-folder-name/with-another-long-one/and-the-end"; File(home, deep).mkdirs(); File(home, "notes\u202Etxt.exe\nx").writeText(old); File(home, "x".repeat(200)).writeText("x"); File(home, "movie.mp4").writeText(new)
+        val deep = "a-rather-long-folder-name/with-another-long-one/and-the-end"; File(home, deep).mkdirs(); File(home, "notes\u202Etxt.exe" + if (AppDirs.isWindows) "x" else "\nx").writeText(old); File(home, "x".repeat(200)).writeText("x"); File(home, "movie.mp4").writeText(new)
         listOf("projects", "public_html", ".ssh").forEach { File(home, it).mkdir() }; repeat(30) { File(home, "log-$it.txt").writeText("x".repeat(it * 700)) }
         panel {
             ui { f.open(null) }; sees("projects"); idle(); shot("sftp-list"); onNodeWithContentDescription("Up one folder").assertIsNotEnabled()
@@ -225,7 +225,7 @@ class FilesTest : PageTest() {
             ui { f.open(null) }; sees("a.txt"); press("New folder"); onNodeWithContentDescription("Name").assertIsFocused().performKeyInput { pressKey(Key.Enter) }; sees("Enter a name.")
             onNodeWithContentDescription("Name").performTextInput(" a.txt "); dialog("Create"); sees("\"a.txt\" already exists in this folder."); shot("sftp-new-folder")
             onNodeWithContentDescription("Name").performTextReplacement("docs"); onNodeWithContentDescription("Name").performKeyInput { pressKey(Key.Enter) }; sees("docs"); soon { app.overlays.value == 0 }; assertTrue(File(home, "docs").isDirectory)
-            onNodeWithContentDescription("More for a.txt").apply { performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus); performKeyInput { pressKey(Key.Enter) } }; sees("Rename"); shot("sftp-more"); onNodeWithText("Rename").performClick(); onNodeWithContentDescription("Name").performTextReplacement("z.txt"); dialog("Rename"); sees("z.txt"); assertTrue(File(home, "z.txt").exists())
+            onNodeWithContentDescription("More for a.txt").apply { performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus); performKeyInput { pressKey(Key.Enter) } }; sees("Rename"); shot("sftp-more"); onNodeWithText("Rename").performClick(); onNodeWithContentDescription("Name").performTextReplacement("z.txt"); dialog("Rename"); soon { app.overlays.value == 0 }; idle(); sees("z.txt"); assertTrue(File(home, "z.txt").exists())
             press("More for b.txt"); onNodeWithText("Delete").performClick(); waitForIdle(); sees("Delete b.txt?"); shot("sftp-delete"); dialog("Cancel"); idle(); assertTrue(File(home, "b.txt").exists())
             press("More for b.txt"); onNodeWithText("Delete").performClick(); dialog("Delete"); soon { !File(home, "b.txt").exists() }; soon { onAllNodesWithText("b.txt").fetchSemanticsNodes().isEmpty() }
         }
