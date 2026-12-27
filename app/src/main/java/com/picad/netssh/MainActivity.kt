@@ -39,9 +39,10 @@ class MainActivity : FragmentActivity() {
             val st = Vault.state.value.settings
             val sysDark = androidx.compose.foundation.isSystemInDarkTheme()
             val p = paletteFor(st.uiStyle, st.appearance, sysDark)
-            SideEffect { Look.p.value = p }
-            LaunchedEffect(p.dark) {
-                val bar = if (p.dark) androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            if (Look.p.value != p) Look.p.value = p   // before anything is drawn, or the first picture has the wrong colors
+            val darkBars = Look.terminalLight.value?.let { !it } ?: p.dark
+            LaunchedEffect(darkBars) {
+                val bar = if (darkBars) androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                           else androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
             }
@@ -61,6 +62,8 @@ class MainActivity : FragmentActivity() {
             LaunchedEffect(keepOn) { if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             val block = Vault.state.value.settings.blockScreenshots
             LaunchedEffect(block) { blockScreenshots(block) }
+            val locks = Vault.state.value.settings.biometricLock   // the picture in recent apps would show what the lock hides
+            LaunchedEffect(locks) { if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!locks) }
         }
         if (!unlocked) authenticate()
         // Only a link the user just opened, not the same one again when Android restores the app.
@@ -156,14 +159,14 @@ enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.
             Row(Modifier.weight(1f).height(64.dp).card(32.dp, p.bar), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 Tab.entries.forEach { t -> val on = tab == t
                     Column(Modifier.weight(1f).clickable { tab = t }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        CompositionLocalProvider(LocalContentColor provides if (on) Accent else Muted) { icon(t); Text(t.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) } } }
+                        CompositionLocalProvider(LocalContentColor provides if (on) Accent else Muted) { icon(t); Text(t.label, fontSize = 11.sp.atMost(1.4f), fontWeight = FontWeight.SemiBold, maxLines = 1) } } }
             }
         } else NavigationBar(containerColor = p.bar, tonalElevation = 0.dp) {
-            Tab.entries.forEach { t -> NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { icon(t) }, label = { Text(t.label, fontSize = 12.sp) },
+            Tab.entries.forEach { t -> NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { icon(t) }, label = { Text(t.label, fontSize = 12.sp.atMost(1.3f), maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, indicatorColor = Color.Transparent, selectedTextColor = Accent, unselectedIconColor = Muted, unselectedTextColor = Muted)) }
         }
     }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize().background(Navy)) {
+        Box(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize().background(Navy)) {
             when (tab) { Tab.Vaults -> VaultScreen(); Tab.Connections -> ConnectionsScreen(); Tab.Settings -> SettingsScreen() }
         }
     }

@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.sp
                     Row(Modifier.fillMaxWidth().card().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF34C759)); Spacer(Modifier.width(10.dp))
                         Text("Google Drive connected", color = Ink, modifier = Modifier.weight(1f))
-                        TextButton({ c.disconnectGoogle() }, enabled = !busy) { Text("Disconnect", color = Color(0xFFFF6B6B)) }
+                        TextButton({ c.disconnectGoogle() }, enabled = !busy) { Text("Disconnect", color = Danger) }
                     }
                 } else AuthButton("Connect Google Drive", Icons.Default.Link, !busy, primary = true) { connect() }
                 Text("NET SSH only gets a hidden folder of its own in your Drive. It can't see your other files.", color = Muted, fontSize = 12.sp,
@@ -84,7 +84,7 @@ import androidx.compose.ui.unit.sp
                         Text("Sync automatically", color = Ink, modifier = Modifier.weight(1f))
                         Switch(c.auto.value, { c.setAuto(it) })
                     }
-                    TextButton({ confirmForget = true }, enabled = !busy) { Text("Forget sync password on this phone", color = Color(0xFFFF6B6B)) }
+                    TextButton({ confirmForget = true }, enabled = !busy) { Text("Forget sync password on this phone", color = Danger) }
                 }
                 Text(c.lastSync.value?.let { "Last synced " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "Not synced yet", color = Muted, fontSize = 13.sp)
             }
@@ -107,7 +107,7 @@ import androidx.compose.ui.unit.sp
     }
     if (confirmForget) AlertDialog({ confirmForget = false }, title = { Text("Forget the sync password?") },
         text = { Text("Sync stops on this phone until you enter it again. Nothing is deleted.") },
-        confirmButton = { TextButton({ confirmForget = false; c.forgetKey() }) { Text("Forget", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton({ confirmForget = false; c.forgetKey() }) { Text("Forget", color = Danger) } },
         dismissButton = { TextButton({ confirmForget = false }) { Text("Cancel") } })
 }
 
@@ -131,7 +131,7 @@ import androidx.compose.ui.unit.sp
             Spacer(Modifier.height(6.dp))
             Button({ SyncCenter.keepVault() }, Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Keep my vault", fontWeight = FontWeight.SemiBold) }
             OutlinedButton({ SyncCenter.confirmDeletes() }, Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFF6B6B))) { Text("Delete them everywhere", color = Color(0xFFFF6B6B), fontWeight = FontWeight.SemiBold) }
+                border = androidx.compose.foundation.BorderStroke(1.dp, Danger)) { Text("Delete them everywhere", color = Danger, fontWeight = FontWeight.SemiBold) }
         } },
         confirmButton = {})
 }

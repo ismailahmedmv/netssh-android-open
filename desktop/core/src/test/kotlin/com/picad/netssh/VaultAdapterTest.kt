@@ -36,15 +36,18 @@ class VaultAdapterTest {
 
     @Test fun recordsFromOtherPlatforms() {
         val h = rec("host/h1", """{"label":"iOS","hostname":"h","port":22.0,"username":"u","groupId":"G1","tags":["a"],"identityId":"i1","keyId":null,"jumpHostId":"","useMosh":true,"env":{"A":"b"},"password":null}""")
-        val dyn = rec("forward/f1", """{"label":"socks","kind":"dynamic","hostId":"h1","localPort":1080}"""); val identity = rec("identity/i1", """{"username":"root"}""")
+        val dyn = rec("forward/f1", """{"label":"socks","kind":"dynamic","hostId":"h1","localPort":1080}"""); val identity = rec("identity/i1", """{"label":"Admin","username":"root","keyId":"K1","password":"shared"}""")
         val part = rec("forward/f2", """{"label":null,"hostId":null,"localPort":8080,"destination":"d","destinationPort":80,"enabled":true}""")
-        assertTrue(a.understands(h) && a.understands(part) && a.understands(gone("forward/f1"))); assertFalse(a.understands(dyn) || a.understands(identity) || a.understands(rec("future/1", "{}")))
+        assertTrue(a.understands(h) && a.understands(part) && a.understands(gone("forward/f1"))); assertTrue(a.understands(identity)); assertFalse(a.understands(dyn) || a.understands(rec("future/1", "{}")))
         Vault.update { it.copy(hosts = listOf(Host(id = "h1", lastConnected = 7)), forwards = listOf(PortForward("f1", "local", "h1", 1, "d", 2))) }
         a.apply(listOf(h, dyn, part, identity, rec("group/g1", """{"name":"Lab"}""")))
-        assertEquals(Host("h1", "iOS", "h", 22, "u", group = "Lab", lastConnected = 7), Vault.s.hosts.single())
+        assertEquals(Host("h1", "iOS", "h", 22, "u", group = "Lab", lastConnected = 7, identityId = "i1"), Vault.s.hosts.single())
         assertEquals("a forward we can't show replaces the local one", listOf("f2"), Vault.s.forwards.map { it.id })
+        assertEquals(Identity("i1", "Admin", "root", "k1"), Vault.identity("i1")); assertEquals("shared", Secrets.get("id-pw-i1"))
         val back = a.snapshot().first
+        assertEquals("i1", back["host/h1"]!!["identityId"]!!.jsonPrimitive.content); assertEquals("shared", back["identity/i1"]!!["password"]!!.jsonPrimitive.content)
         assertEquals("g1", back["host/h1"]!!["groupId"]!!.jsonPrimitive.content); assertEquals(JsonNull, back["forward/f2"]!!["hostId"]); assertEquals(JsonNull, back["host/h1"]!!["jumpHostId"])
+        a.apply(listOf(gone("identity/i1"))); assertNull(Vault.identity("i1")); assertFalse(Secrets.has("id-pw-i1"))
     }
 
     @Test fun groupRenamesAndDeletes() {

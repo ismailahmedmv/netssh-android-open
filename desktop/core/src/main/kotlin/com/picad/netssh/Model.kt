@@ -18,11 +18,14 @@ fun newId() = UUID.randomUUID().toString()
     val id: String = newId(), val label: String = "", val hostname: String = "", val port: Int = 22,
     val username: String = "", val keyId: String? = null, val jumpHostId: String? = null,
     val group: String = "", val startupSnippetId: String? = null, val lastConnected: Long? = null,
+    val identityId: String? = null,   // a login shared by several hosts, made on an iPhone, iPad or Mac
 ) { val title get() = label.ifBlank { hostname }; val passwordAccount get() = "host-pw-$id" }
 
 @Serializable data class SshKey(val id: String = newId(), val label: String, val type: String, val publicKey: String) {
     val secretAccount get() = "key-$id"; val passphraseAccount get() = "key-pp-$id"
 }
+/** A username with a key or password that several hosts use. Only the iPhone, iPad and Mac app can edit these. */
+@Serializable data class Identity(val id: String, val label: String = "", val username: String = "", val keyId: String? = null) { val passwordAccount get() = "id-pw-$id" }
 @Serializable data class Snippet(val id: String = newId(), val name: String, val script: String) {
     /** The names in {{name}}: values to ask for before it runs. */
     val variables get() = Regex("\\{\\{([A-Za-z0-9_]+)\\}\\}").findAll(script).map { it.groupValues[1] }.distinct().toList()
@@ -40,6 +43,7 @@ fun newId() = UUID.randomUUID().toString()
     val deleted: List<String> = emptyList(),
     /** Sync v2: group id -> name, so a group made on iOS keeps its id here (hosts store the group by name). */
     val groups: Map<String, String> = emptyMap(),
+    val identities: List<Identity> = emptyList(),
 )
 
 /** The vault: one JSON file. Change it only through [update], from any thread. Passwords and private keys are in [Secrets]. */
@@ -78,6 +82,7 @@ object Vault {
     }
     fun host(id: String?) = s.hosts.firstOrNull { it.id == id }
     fun key(id: String?) = s.keys.firstOrNull { it.id == id }
+    fun identity(id: String?) = s.identities.firstOrNull { it.id == id }
 }
 
 data class Theme(val name: String, val bg: Int, val fg: Int, val cursor: Int, val light: Boolean = false)

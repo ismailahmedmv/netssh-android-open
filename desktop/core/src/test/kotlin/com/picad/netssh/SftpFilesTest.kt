@@ -1,13 +1,57 @@
 package com.picad.netssh
 
+import org.apache.sshd.server.Environment
+import org.apache.sshd.server.ExitCallback
+import org.apache.sshd.server.channel.ChannelSession
+import org.apache.sshd.server.command.Command
+import org.apache.sshd.server.subsystem.SubsystemFactory
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
+import kotlin.concurrent.thread
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+/** The smallest SFTP server that can list one folder. */
+private object OddSftp : SubsystemFactory {
+    val files = listOf(".", "..", "plain.txt", "../../escape.txt", "/etc/escape.txt", "a/b", "a")
+    override fun getName() = "sftp"
+    override fun createSubsystem(c: ChannelSession): Command = object : Command {
+        lateinit var inp: DataInputStream; lateinit var out: OutputStream; lateinit var exit: ExitCallback
+        override fun setInputStream(i: InputStream) { inp = DataInputStream(i) }
+        override fun setOutputStream(o: OutputStream) { out = o }
+        override fun setErrorStream(e: OutputStream) {}
+        override fun setExitCallback(c: ExitCallback) { exit = c }
+        override fun destroy(c: ChannelSession) {}
+        fun DataOutputStream.str(s: String) { val b = s.toByteArray(); writeInt(b.size); write(b) }
+        fun answer(kind: Int, body: DataOutputStream.() -> Unit) {
+            val b = ByteArrayOutputStream().also { DataOutputStream(it).apply(body) }.toByteArray()
+            DataOutputStream(out).apply { writeInt(b.size + 1); write(kind); write(b); flush() }
+        }
+        override fun start(c: ChannelSession, env: Environment) { thread(isDaemon = true) { runCatching {
+            var listed = false
+            while (true) {
+                val p = DataInputStream(ByteArray(inp.readInt()).also(inp::readFully).inputStream()); val kind = p.read(); val n = p.readInt()
+                fun status(code: Int) = answer(101) { writeInt(n); writeInt(code); str(""); str("") }
+                when (kind) {
+                    1 -> answer(2) { writeInt(3) }                                                      // hello
+                    11 -> { listed = false; answer(102) { writeInt(n); str("handle") } }                // open the folder
+                    12 -> if (listed) status(1) else { listed = true; answer(104) { writeInt(n); writeInt(files.size); for (f in files) { str(f); str(f); writeInt(4); writeInt(0x81A4) } } }
+                    4 -> status(0)
+                    else -> status(8)
+                }
+            }
+        }; exit.onExit(0) } }
+    }
+}
 
 class SftpFilesTest : SshTestBase() {
     private val local: File = Files.createTempDirectory("local").toFile().also { d -> AutoCloseable { d.deleteRecursively() }.andClose() }
@@ -57,6 +101,14 @@ class SftpFilesTest : SshTestBase() {
         assertTrue("does not exist" in assertFailsWith<SshError> { f.download(SftpFiles.join(home, "nope"), File(local, "x")) }.message!!)
         assertTrue("Only files" in assertFailsWith<SshError> { f.upload(local, SftpFiles.join(home, "d")) }.message!!)
         assertFailsWith<SshError> { SftpFiles.open(SshSession(sv.host())) }
+    }
+
+    /** A hostile server can send any text as a file name. */
+    @Test fun namesThatPointToOtherFoldersAreLeftOut() {
+        val sv = server(); sv.server.subsystemFactories = listOf(OddSftp)
+        val c = connected(saved(sv.host())).client!!
+        assertTrue(c.newSFTPClient().use { s -> s.ls("/").any { it.name == "../../escape.txt" } }, "the SSH library passes such names on")
+        assertEquals(listOf("a", "plain.txt"), SftpFiles.open(c).andClose().list("/").map { it.name })
     }
 
     @Test fun names() {

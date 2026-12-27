@@ -13,12 +13,20 @@ fun newId() = UUID.randomUUID().toString()
     val id: String = newId(), val label: String = "", val hostname: String = "", val port: Int = 22,
     val username: String = "", val keyId: String? = null, val jumpHostId: String? = null,
     val group: String = "", val startupSnippetId: String? = null, val lastConnected: Long? = null,
+    val identityId: String? = null,   // a login shared by several hosts, made on an iPhone, iPad or Mac
 ) { val title get() = label.ifBlank { hostname }; val passwordAccount get() = "host-pw-$id" }
 
 @Serializable data class SshKey(val id: String = newId(), val label: String, val type: String, val publicKey: String) {
     val secretAccount get() = "key-$id"; val passphraseAccount get() = "key-pp-$id"
 }
-@Serializable data class Snippet(val id: String = newId(), val name: String, val script: String)
+/** A username with a key or password that several hosts use. Only the iPhone, iPad and Mac app can edit these. */
+@Serializable data class Identity(val id: String, val label: String = "", val username: String = "", val keyId: String? = null) { val passwordAccount get() = "id-pw-$id" }
+@Serializable data class Snippet(val id: String = newId(), val name: String, val script: String) {
+    /** The names in {{name}}: values to ask for before it runs. */
+    val variables get() = Regex("\\{\\{([A-Za-z0-9_]+)\\}\\}").findAll(script).map { it.groupValues[1] }.distinct().toList()
+    /** The text to send, with [values] in place of the {{name}}s. */
+    fun filled(values: Map<String, String> = emptyMap()) = values.entries.fold(script.replace("\r\n", "\n")) { s, (k, v) -> s.replace("{{$k}}", v) } + "\n"
+}
 @Serializable data class KnownHost(val host: String, val type: String, val fingerprint: String, val added: Long = System.currentTimeMillis())
 @Serializable data class PortForward(val id: String = newId(), val label: String, val hostId: String, val localPort: Int, val remoteHost: String, val remotePort: Int, val enabled: Boolean = true)
 @Serializable data class Settings(
@@ -34,6 +42,7 @@ fun newId() = UUID.randomUUID().toString()
     val deleted: List<String> = emptyList(),
     /** Sync v2: group id -> name, so a group made on iOS keeps its id here (hosts store the group by name). */
     val groups: Map<String, String> = emptyMap(),
+    val identities: List<Identity> = emptyList(),
 )
 
 object Vault {
@@ -51,16 +60,18 @@ object Vault {
     /** Called after every change (sync v2 uses it to schedule an automatic sync). */
     var onChange: (() -> Unit)? = null
     fun update(f: (Snapshot) -> Snapshot) {
-        val before = state.value
-        state.value = f(state.value)
+        val before = state.value; val after = f(before)
+        if (after == before) return
+        state.value = after
         val tmp = File(file.parentFile, "vault.tmp"); tmp.writeText(json.encodeToString(Snapshot.serializer(), state.value)); tmp.renameTo(file)
         CrashReporting.rememberVaultStrings()
-        if (state.value != before) onChange?.invoke()
+        onChange?.invoke()
     }
     fun upsertHost(h: Host) = update { s -> s.copy(hosts = if (s.hosts.any { it.id == h.id }) s.hosts.map { if (it.id == h.id) h else it } else s.hosts + h) }
     fun deleteHost(id: String) { Secrets.set("host-pw-$id", null); update { s -> s.copy(hosts = s.hosts.filter { it.id != id }, forwards = s.forwards.filter { it.hostId != id }, deleted = s.deleted + id) } }
     fun host(id: String?) = s.hosts.firstOrNull { it.id == id }
     fun key(id: String?) = s.keys.firstOrNull { it.id == id }
+    fun identity(id: String?) = s.identities.firstOrNull { it.id == id }
 }
 
 data class Theme(val name: String, val bg: Int, val fg: Int, val cursor: Int, val light: Boolean = false)

@@ -1,13 +1,13 @@
 // Everything without a screen: vault, secrets, SSH, SFTP, keys, sync.
 plugins { `java-library`; kotlin("jvm"); kotlin("plugin.serialization") }
 kotlin { jvmToolchain(21) }
-// Sync v2 has one source, shared with the Android app: it has no Android imports.
+// These have one source, shared with the Android app: they have no Android imports.
 sourceSets {
     main { kotlin.srcDir(layout.buildDirectory.dir("shared")) }
     test { resources.srcDir("../../app/src/test/resources") }
 }
 val shared by tasks.registering(Sync::class) {
-    from("../../app/src/main/java") { include("com/picad/netssh/SyncV2.kt") }
+    from("../../app/src/main/java") { for (f in listOf("SyncV2", "KeyGen", "SftpFiles", "SshLogin", "KeyInstaller")) include("com/picad/netssh/$f.kt") }
     into(layout.buildDirectory.dir("shared"))
 }
 tasks.named("compileKotlin") { dependsOn(shared) }

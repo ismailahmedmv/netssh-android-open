@@ -8,24 +8,17 @@ import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.connection.channel.OpenFailException
 import net.schmizz.sshj.connection.channel.direct.Session
-import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
-import net.schmizz.sshj.userauth.UserAuthException
 import java.io.Closeable
-import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.BindException
-import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.NoRouteToHostException
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.security.PublicKey
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
@@ -45,35 +38,6 @@ data class HostKeyQuestion(val host: String, val type: String, val fingerprint: 
 fun interface HostKeyAsker { fun trust(q: HostKeyQuestion): Boolean }
 
 object HostKeys { @Volatile var asker: HostKeyAsker = HostKeyAsker { false } }
-
-/** Where passwords, private keys and passphrases come from. Tests replace it. */
-internal fun interface CredentialSource { fun get(account: String): String? }
-internal object Credentials { @Volatile var source = CredentialSource { Secrets.get(it) } }
-
-/** A failure whose message is already a sentence for the user. */
-class SshError(message: String, cause: Throwable? = null) : IOException(message, cause)
-
-private const val TIMED_OUT = "Connection timed out. Check the host and your network."
-
-/** A sentence for the user for anything that can go wrong in SSH or SFTP. */
-fun friendlySshError(e: Throwable): String {
-    val all = generateSequence(e) { it.cause }.take(10).toList()
-    val text = all.joinToString(" ") { it.message ?: "" }
-    fun has(s: String) = text.contains(s, ignoreCase = true)
-    return when {
-        all.any { it is SshError } -> all.first { it is SshError }.message!!
-        all.any { it is UnknownHostException } -> "Could not find the host. Check the hostname or IP address."
-        all.any { it is SocketTimeoutException || it is TimeoutException } || has("timed out") || has("timeout expired") -> TIMED_OUT
-        all.any { it is NoRouteToHostException } || has("unreachable") -> "Could not reach the host. Check the address and your network."
-        all.any { it is ConnectException } -> "Connection refused. Is SSH running on that port?"
-        all.any { it is OpenFailException } -> "The server refused to open the connection."
-        has("reach a settlement") -> "This server only offers old encryption methods that are not supported."
-        has("does not support SSHv2") || has("identification") -> "The answer did not come from an SSH server. Check the port."
-        has("encountered EOF") || has("disconnected") || has("keep-alive") || all.any { it is SocketException } -> "The connection was lost."
-        all.any { it is UserAuthException } -> "Login failed. Check the username, password or key."
-        else -> (all.last().message ?: e.toString()).filter { !it.isISOControl() }.take(300)
-    }
-}
 
 private fun daemon(name: String, block: () -> Unit) = thread(name = name, isDaemon = true, block = block)
 /** Runs [block] after [ms], unless the returned future is cancelled first. */
@@ -148,8 +112,7 @@ internal class SshLink(private val host: Host) : Closeable {
     /** Connects and logs in. [login] can replace the normal login to the host itself, but not to the jump host. */
     fun connect(login: (SSHClient) -> Unit = { logIn(it, host) }): SSHClient {
         try {
-            val jump = host.jumpHostId?.takeIf { it.isNotBlank() && it != host.id }
-                ?.let { Vault.host(it) ?: throw SshError("The jump host of this host no longer exists. Edit the host and choose another one.") }
+            val jump = jumpHostOf(host)
             val via = jump?.let { j ->
                 try { open(j, null).also { logIn(it, j) } } catch (e: Exception) { throw SshError("Jump host ${j.title}: ${friendlySshError(e)}", e) }
             }
@@ -202,34 +165,6 @@ internal class SshLink(private val host: Host) : Closeable {
         if (!wasUp) kill() else daemon("ssh-bye") { val limit = later(3_000, ::kill); disconnect(); limit.cancel(false); kill() }
     }
 }
-
-/** Key first, then the saved password. Throws [SshError] saying what was tried. */
-internal fun logIn(c: SSHClient, h: Host) {
-    if (h.username.isBlank()) throw SshError("No username set for ${h.title}.")
-    val user = h.username.trim(); val key = Vault.key(h.keyId); val pw = Credentials.source.get(h.passwordAccount)
-    if (key == null && pw.isNullOrEmpty())
-        throw SshError(if (h.keyId.isNullOrBlank()) "No password or key set for this host." else "The key chosen for this host no longer exists. Edit the host and choose another one.")
-    var keyProblem: String? = null
-    if (key != null) try { c.authPublickey(user, savedKey(key)); return } catch (e: SshError) { keyProblem = e.message } catch (e: UserAuthException) {
-        failIfLost(e); keyProblem = if (c.userAuth.hadPartialSuccess()) "The server accepted the key but also wants a password." else "The server did not accept the key."
-    }
-    if (pw.isNullOrEmpty()) throw SshError("Login failed. $keyProblem No password is saved for this host.")
-    try { c.authPassword(user, pw) } catch (e: UserAuthException) {
-        failIfLost(e); throw SshError("Login failed. " + if (keyProblem == null) "Check the username and password." else "$keyProblem The password was not accepted either.", e)
-    }
-}
-
-/** A dropped connection during login must not look like a wrong password. */
-internal fun failIfLost(e: UserAuthException) {
-    val causes = generateSequence<Throwable>(e) { it.cause }.take(10).toList()
-    if (causes.any { it is TimeoutException }) throw SshError(TIMED_OUT, e)
-    val lost = causes.firstOrNull { it is TransportException } ?: return
-    val why = lost.message.orEmpty().filter { !it.isISOControl() }.take(200)
-    throw SshError("The server closed the connection during login" + (if (why.isBlank() || "EOF" in why) "." else ": $why"), e)
-}
-
-internal fun savedKey(k: SshKey) = KeyGen.load(
-    Credentials.source.get(k.secretAccount) ?: throw SshError("The private key \"${k.label}\" is missing on this computer. Import it again."), Credentials.source.get(k.passphraseAccount))
 
 /** Bytes from the SSH threads to one reader. A writer waits when it is full. Unlike PipedInputStream it doesn't care which threads read, or whether they die. */
 internal class OutputPipe(private val limit: Int = 256 * 1024) : InputStream() {

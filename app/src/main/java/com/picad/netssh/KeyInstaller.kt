@@ -36,7 +36,7 @@ object KeyInstaller {
         val (line, comment) = checked(key.publicKey)
         val target = h.copy(username = username.trim())
         if (target.username.isEmpty()) throw SshError("Enter the username.")
-        if (password.isEmpty() && Vault.key(h.keyId) == null && Credentials.source.get(h.passwordAccount).isNullOrEmpty()) throw SshError("Enter the server password.")
+        if (password.isEmpty() && Vault.key(h.keyId) == null && h.identityId == null && Credentials.source.get(h.passwordAccount).isNullOrEmpty()) throw SshError("Enter the server password.")
         try {
             val out = SshLink(target).use { link ->
                 val c = link.connect { c ->
