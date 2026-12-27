@@ -49,5 +49,5 @@ case $PART in
 esac
 adb pull "/sdcard/Android/data/$PKG/files/." "$OUT/" > /dev/null 2>&1 || true
 adb logcat -d -b crash > "$OUT/crash.log" || true
-for f in cut-text accessibility speed; do [ ! -s "$OUT/$f.txt" ] || { echo "== $f: $(wc -l < "$OUT/$f.txt") lines"; sort -u "$OUT/$f.txt" | head -150; }; done
+for f in cut-text accessibility speed; do [ ! -s "$OUT/$f.txt" ] || { echo "== $f: $(wc -l < "$OUT/$f.txt") lines"; sort -u "$OUT/$f.txt" | sed -n 1,150p; }; done
 exit $fail
