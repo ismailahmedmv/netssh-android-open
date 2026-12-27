@@ -204,7 +204,10 @@ class FilesTest : PageTest() {
             onNodeWithText("a-rather-long-folder-name").performMouseInput { doubleClick() }; sees("with-another-long-one"); idle(); assertEquals("/a-rather-long-folder-name", f.path)
             Thread.sleep(450); onNodeWithText("with-another-long-one").performClick(); sees("and-the-end"); idle(); Thread.sleep(450)
             onNodeWithText("and-the-end").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus); onNodeWithText("and-the-end").performKeyInput { pressKey(Key.Enter) }
-            sees("This folder is empty."); shot("sftp-deep"); assertEquals("/$deep", f.path); onNodeWithContentDescription("/$deep").assertTextEquals("…" + "/$deep".takeLast(33)); press("Up one folder"); sees("and-the-end")
+            sees("This folder is empty."); shot("sftp-deep"); assertEquals("/$deep", f.path); 
+            // A long path keeps its end. How much of it fits depends on the system's font.
+            val shown = onNodeWithContentDescription("/$deep").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
+            assertTrue(shown.startsWith("…") && "/$deep".endsWith(shown.drop(1)) && shown.length > 20, shown); press("Up one folder"); sees("and-the-end")
         }
     }
 
