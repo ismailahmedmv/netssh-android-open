@@ -9,7 +9,8 @@ run-name: ${{ inputs.upload && 'Google Play upload' || 'Google Play try-out, no 
 # - No Google key is stored. Google trusts a short-lived token from this repository, this environment and the main branch
 #   (Workload Identity Federation), and the service account can release only to testing tracks.
 # - The app and its libraries are built in the first job, which has no key. The second job runs only scripts/play-internal.py.
-# - The release script starts it with all three inputs. Started by hand, they can stay as they are.
+# - It uploads only what has passed the tests and scans, and the same code only once.
+# - The release script starts it with all three inputs. Started by hand, it is a try-out unless Upload is switched on.
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +23,7 @@ on:
       upload:
         description: Upload. Off = sign, sign in to Google, look, and change nothing
         type: boolean
-        default: true
+        default: false
 
 permissions: {}
 
@@ -38,6 +39,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     outputs:
       version-code: ${{ steps.bundle.outputs.version-code }}
     steps:
@@ -46,6 +48,21 @@ jobs:
           WANTED: ${{ inputs.commit }}
         run: |
           [ -z "$WANTED" ] || [ "$WANTED" = "$GITHUB_SHA" ] || { echo "::error::main is at $GITHUB_SHA now. Nothing was built."; exit 1; }
+      - name: Has exactly this code passed the tests and scans, and is it new to the testers?
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Google Play upload
+        run: |
+          TREE=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          for file in security.yml android.yml; do
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?status=success&per_page=100" --jq "[.workflow_runs[]
+              | select(.head_commit.tree_id == \"$TREE\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\")] | length")
+            [ "$passed" -gt 0 ] || { echo "::error::$file hasn't passed for this code. Run it first. Nothing was built."; exit 1; }
+          done
+          before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?status=success&head_sha=$GITHUB_SHA" --jq "[.workflow_runs[]
+            | select(.display_title == \"$TITLE\")] | length")
+          [ "$before" = 0 ] || { echo "::error::The testers have this code already. Nothing was built."; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

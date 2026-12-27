@@ -8,7 +8,7 @@
 It never touches another track, and it stops if Google is reviewing other changes, because publishing would cancel that review.
 Nothing changes on Google Play until the last call, the commit.
 """
-import base64, json, os, pathlib, subprocess, sys, tempfile, urllib.error, urllib.request
+import base64, http.client, json, os, pathlib, subprocess, sys, tempfile, urllib.error, urllib.request
 
 PACKAGE = "com.picad.netssh"
 ALIAS = "upload"
@@ -53,6 +53,8 @@ def call(method, path, body=None, data=None, timeout=60):
         except (ValueError, KeyError, TypeError):
             text = text[:500]
         sys.exit(f"Google Play answered {error.code}: {text}")
+    except (OSError, http.client.HTTPException) as error:   # no answer, or a lost connection
+        sys.exit(f"Google Play didn't answer ({type(error).__name__}). Run the failed job again: it looks first whether the upload arrived.")
 
 
 def upload(bundle, code, really=True):
@@ -64,6 +66,11 @@ def upload(bundle, code, really=True):
 
     tracks = {t["track"]: t for t in call("GET", f"{edit}/tracks").get("tracks", [])}
     track = next((name for name in TRACKS if name in tracks), TRACKS[0])
+    if really and int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1) > 1 and \
+            any(str(code) in r.get("versionCodes", []) for r in tracks.get(track, {}).get("releases", [])):
+        call("DELETE", edit)
+        print(f"Version code {code} is on the internal testing track already, from the first try.")
+        return
     used = [int(c) for t in tracks.values() for r in t.get("releases", []) for c in r.get("versionCodes", [])]
     used += [b["versionCode"] for b in call("GET", f"{edit}/bundles").get("bundles", [])]
     if used and code <= max(used):
