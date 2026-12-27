@@ -44,7 +44,7 @@ case $PART in
     # No system keys, so the taps stay in the app.
     for seed in 11 22 33; do
       adb shell monkey -p $PKG -s $seed --throttle 40 --pct-syskeys 0 --pct-anyevent 0 --pct-appswitch 1 -v 12000 > "$OUT/random-$seed.log" 2>&1 || true
-      if grep -qE "^// (CRASH|NOT RESPONDING)|System appears to have crashed" "$OUT/random-$seed.log"; then fail=1; echo "Seed $seed:"; grep -A 15 -E "^// (CRASH|NOT RESPONDING)" "$OUT/random-$seed.log" | head -40; else echo "Seed $seed: $(grep "Events injected" "$OUT/random-$seed.log")"; fi
+      if grep -qE "^// (CRASH|NOT RESPONDING)|System appears to have crashed" "$OUT/random-$seed.log"; then fail=1; echo "Seed $seed:"; grep -A 15 -E "^// (CRASH|NOT RESPONDING)" "$OUT/random-$seed.log" | head -40; elif grep -q "^Events injected" "$OUT/random-$seed.log"; then echo "Seed $seed: $(grep "^Events injected" "$OUT/random-$seed.log")"; else fail=1; echo "Seed $seed stopped early:"; tail -5 "$OUT/random-$seed.log"; fi
     done;;
 esac
 adb pull "/sdcard/Android/data/$PKG/files/." "$OUT/" > /dev/null 2>&1 || true
