@@ -80,8 +80,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.hierynomus:sshj:0.40.0")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.81")
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.81")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
     implementation("org.slf4j:slf4j-nop:2.0.17")
     implementation("com.github.termux.termux-app:terminal-view:v0.118.1") { exclude(group = "com.github.termux.termux-app", module = "terminal-emulator") }
     implementation(files("libs/terminal-emulator-nojni.jar"))
