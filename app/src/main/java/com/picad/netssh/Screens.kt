@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 val LocalVaultNav = compositionLocalOf<(@Composable () -> Unit)?> { null }
 val TilePalette = listOf(0xFF3D7BF7, 0xFF21CC85, 0xFFF2A93B, 0xFFEF5B5B, 0xFF9B6BFF, 0xFF1FB5D6, 0xFFE860A8).map { Color(it) }
@@ -160,7 +161,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
     var keyId by remember { mutableStateOf(initialKey?.id ?: v.keys.firstOrNull()?.id) }
     var hostId by remember { mutableStateOf(initialHost?.id ?: v.hosts.firstOrNull()?.id) }
     val host = v.hosts.firstOrNull { it.id == hostId }
-    var user by remember(hostId) { mutableStateOf(host?.username ?: "") }
+    var user by remember(hostId) { mutableStateOf(host?.let { h -> h.username.ifBlank { Vault.identity(h.identityId)?.username } } ?: "") }
     val saved = remember(hostId) { host?.let { Secrets.get(it.passwordAccount) } ?: "" }
     var pw by remember(hostId) { mutableStateOf("") }
     var useForHost by remember { mutableStateOf(true) }
@@ -191,7 +192,8 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
                     val r = runCatching { KeyInstaller.install(h, user.trim(), password, k) }
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         busy = false
-                        r.onSuccess { m -> result = true to m; if (useForHost) Vault.upsertHost(h.copy(keyId = k.id, username = user.trim())) }
+                        r.onSuccess { m -> result = true to m.message   // a key that doesn't work yet must not replace the login that does
+                            if (useForHost && m.verified) Vault.update { s -> s.copy(hosts = s.hosts.map { if (it.id == h.id) it.copy(keyId = k.id, username = user.trim()) else it }) } }
                          .onFailure { e -> result = false to (e.message ?: "Something went wrong.") }
                     }
                 }
@@ -277,11 +279,12 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
         onDone()
     }
     Scaffold(containerColor = Navy, topBar = { TopTitle(if (initial.hostname.isEmpty()) "New Host" else "Edit Host", onDone) { IconButton(::save) { Icon(Icons.Default.Check, "Save") } } }) { pad ->
-        Column(Modifier.padding(pad).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(hostname, { hostname = it }, label = { Text("Hostname or IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             Section("Credentials")
+            Vault.identity(initial.identityId)?.let { Text("Uses the identity “${it.label.ifBlank { it.username }}” from your Apple device for what you leave empty here.", color = Muted, fontSize = 13.sp) }
             OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             Picker("SSH Key", listOf<Pair<String?, String>>(null to "None") + v.keys.map { it.id to "${it.label} (${it.type})" }, keyId) { keyId = it }
@@ -348,16 +351,11 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
         OutlinedTextField(pp, { pp = it }, label = { Text("Passphrase (optional)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
         error?.let { Text(it, color = Color(0xFFFF6B6B)) } } },
         confirmButton = { TextButton({
-            val text = pem.trim() + "\n"
-            val r = runCatching {
-                val c = net.schmizz.sshj.SSHClient()
-                val kp = c.loadKeys(text, null, if (pp.isEmpty()) null else net.schmizz.sshj.userauth.password.PasswordUtils.createOneOff(pp.toCharArray()))
-                KeyGen.publicKeyLine(kp.public, label.ifBlank { "key" }) to net.schmizz.sshj.common.KeyType.fromKey(kp.public).toString()
-            }
-            r.onSuccess { (pub, type) ->
-                val k = SshKey(label = label.ifBlank { "key" }, type = when { type.contains("ed25519") -> "ED25519"; type.contains("rsa") -> "RSA"; else -> "ECDSA" }, publicKey = pub)
-                Secrets.set(k.secretAccount, text); Secrets.set(k.passphraseAccount, pp.ifEmpty { null }); Vault.update { it.copy(keys = it.keys + k) }; onDone()
-            }.onFailure { error = "Could not read this key: ${it.message}" }
+            val r = runCatching { KeyGen.importKey(pem, pp, label.ifBlank { "key" }) }
+            r.onSuccess { i ->
+                val k = SshKey(label = label.ifBlank { "key" }, type = when { i.type.contains("ed25519") -> "ED25519"; i.type.contains("rsa") -> "RSA"; else -> "ECDSA" }, publicKey = i.publicKey)
+                Secrets.set(k.secretAccount, i.privateKey); Secrets.set(k.passphraseAccount, i.passphrase); Vault.update { it.copy(keys = it.keys + k) }; onDone()
+            }.onFailure { error = friendlySshError(it) }
         }) { Text("Save") } }, dismissButton = { TextButton(onDone) { Text("Cancel") } })
 }
 
@@ -368,13 +366,13 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
 }
 
 /** Asked before anything the user made is deleted; [delete] runs only after a tap on Delete. */
-class DeleteQuestion(val title: String, val text: String = "This can't be undone.", val delete: () -> Unit)
+class DeleteQuestion(val title: String, val text: String = "This can't be undone.", val yes: String = "Delete", val delete: () -> Unit)
 
 @Composable fun DeleteDialog(q: DeleteQuestion?, onDone: () -> Unit) {
     if (q == null) return
     val ready = readyToAnswer(q)
     AlertDialog({ if (ready) onDone() }, title = { Text(q.title) }, text = { Text(q.text) },
-        confirmButton = { TextButton({ onDone(); q.delete() }, enabled = ready, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF6B6B))) { Text("Delete") } },
+        confirmButton = { TextButton({ onDone(); q.delete() }, enabled = ready, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF6B6B))) { Text(q.yes) } },
         dismissButton = { TextButton(onDone, enabled = ready) { Text("Cancel") } })
 }
 
@@ -383,14 +381,25 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
     val v = Vault.state.value
     var edit by remember { mutableStateOf<Snippet?>(null) }
     var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
+    var asking by remember { mutableStateOf<Snippet?>(null) }
+    fun run(s: Snippet, values: Map<String, String> = emptyMap()) { runIn?.send(s.filled(values)); onClose?.invoke() }
+    fun tapped(s: Snippet) = if (s.variables.isEmpty()) run(s) else asking = s
+    BackHandler(onClose != null) { onClose?.invoke() }
+    asking?.let { s ->
+        val values = remember(s) { mutableStateMapOf<String, String>() }
+        AlertDialog({ asking = null }, title = { Text(s.name) }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            s.variables.forEach { n -> OutlinedTextField(values[n] ?: "", { values[n] = it }, label = { Text(n) }, singleLine = true) } } },
+            confirmButton = { TextButton({ asking = null; run(s, values) }, enabled = s.variables.all { !values[it].isNullOrEmpty() }) { Text("Run") } },
+            dismissButton = { TextButton({ asking = null }) { Text("Cancel") } })
+    }
     Scaffold(containerColor = Navy, topBar = { TopTitle("Snippets", onClose) },
         floatingActionButton = { FloatingActionButton({ edit = Snippet(name = "", script = "") }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add snippet") } }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             if (v.snippets.isEmpty()) item { Text("Save commands you run often and run them with one tap.", color = Muted, modifier = Modifier.padding(24.dp)) }
             items(v.snippets, key = { it.id }) { s ->
                 Row2(s.name, s.script.lines().first(), { IconTile(Icons.Default.DataObject, Color(0xFF9B6BFF)) },
-                    { if (runIn != null) IconButton({ runIn.send(s.script + "\n"); onClose?.invoke() }) { Icon(Icons.Default.PlayArrow, "Run", tint = Accent) } }) {
-                    if (runIn != null) { runIn.send(s.script + "\n"); onClose?.invoke() } else edit = s }
+                    { if (runIn != null) IconButton({ tapped(s) }) { Icon(Icons.Default.PlayArrow, "Run", tint = Accent) } }) {
+                    if (runIn != null) tapped(s) else edit = s }
             }
         }
     }
@@ -437,8 +446,9 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
                     Text(t.name, color = if (st.theme == t.name) Accent else Muted, fontSize = 11.sp) } }
             }
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Font size ${st.fontSize}", color = Ink, modifier = Modifier.width(110.dp))
-                Slider(st.fontSize.toFloat(), { n -> set { it.copy(fontSize = n.toInt()) } }, valueRange = 8f..24f, modifier = Modifier.weight(1f))
+                var size by remember(st.fontSize) { mutableFloatStateOf(st.fontSize.toFloat()) }   // saved when the finger is lifted
+                Text("Font size ${size.roundToInt()}", color = Ink, modifier = Modifier.width(110.dp))
+                Slider(size, { size = it }, onValueChangeFinished = { set { it.copy(fontSize = size.roundToInt()) } }, valueRange = 8f..24f, modifier = Modifier.weight(1f))
             }
             SwitchRow("Backspace sends Ctrl+H", st.backspaceCtrlH) { b -> set { it.copy(backspaceCtrlH = b) } }
             SwitchRow("Keep screen on during sessions", st.keepScreenOn) { b -> set { it.copy(keepScreenOn = b) } }
@@ -507,16 +517,25 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
     if (add) {
         var label by remember { mutableStateOf("") }; var hostId by remember { mutableStateOf(v.hosts.firstOrNull()?.id) }
         var lp by remember { mutableStateOf("8080") }; var rh by remember { mutableStateOf("127.0.0.1") }; var rp by remember { mutableStateOf("80") }
-        AlertDialog({ add = false }, title = { Text("New local forward") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var problem by remember { mutableStateOf<String?>(null) }
+        AlertDialog({ add = false }, title = { Text("New local forward") }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            problem?.let { Text(it, color = Color(0xFFFF6B6B)) }
             OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true)
             Picker("Host", v.hosts.map { it.id to it.title }, hostId) { hostId = it }
             OutlinedTextField(lp, { lp = it }, label = { Text("Local port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             OutlinedTextField(rh, { rh = it }, label = { Text("Destination host") }, singleLine = true)
             OutlinedTextField(rp, { rp = it }, label = { Text("Destination port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) } },
             confirmButton = { TextButton({
-                val l = lp.toIntOrNull(); val r = rp.toIntOrNull()
-                if (hostId != null && l != null && r != null && l in 1024..65535 && r in 1..65535 && rh.isNotBlank()) {
-                    Vault.update { it.copy(forwards = it.forwards + PortForward(label = label, hostId = hostId!!, localPort = l, remoteHost = rh.trim(), remotePort = r)) }; add = false }
+                val l = lp.trim().toIntOrNull(); val r = rp.trim().toIntOrNull()
+                problem = when {
+                    hostId == null -> "Add a host first. The rule starts when you connect to it."
+                    l == null || l !in 1024..65535 -> "The local port must be between 1024 and 65535."
+                    rh.isBlank() -> "Enter the destination host."
+                    r == null || r !in 1..65535 -> "The destination port must be between 1 and 65535."
+                    else -> null
+                }
+                if (problem == null) {
+                    Vault.update { it.copy(forwards = it.forwards + PortForward(label = label, hostId = hostId!!, localPort = l!!, remoteHost = rh.trim(), remotePort = r!!)) }; add = false }
             }) { Text("Save") } }, dismissButton = { TextButton({ add = false }) { Text("Cancel") } })
     }
 }

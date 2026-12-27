@@ -6,9 +6,9 @@ package com.picad.netssh
 import kotlinx.serialization.json.*
 
 object DesktopVaultAdapter : VaultAdapter {
-    private val kinds = setOf("host", "group", "key", "snippet", "forward", "known", "settings")
+    private val kinds = setOf("host", "group", "key", "identity", "snippet", "forward", "known", "settings")
 
-    /** No identities yet, and no remote/dynamic forwards: those records are kept and passed on. */
+    /** No remote/dynamic forwards: those records are kept and passed on. */
     override fun understands(r: Rec): Boolean = r.kind in kinds && (r.kind != "forward" || r.deleted || (r.data?.s("kind") ?: "local") == "local")
 
     private fun JsonObjectBuilder.str(k: String, v: String?) { put(k, v?.let(::JsonPrimitive) ?: JsonNull) }
@@ -42,7 +42,7 @@ object DesktopVaultAdapter : VaultAdapter {
             out["host/${id(h.id)}"] = buildJsonObject {
                 put("label", h.label); put("hostname", h.hostname); put("port", h.port); put("username", h.username)
                 str("groupId", gid[h.group]); str("keyId", id(h.keyId)); str("jumpHostId", id(h.jumpHostId)); str("startupSnippetId", id(h.startupSnippetId))
-                secret("password", h.passwordAccount)
+                secret("password", h.passwordAccount); str("identityId", id(h.identityId))
             }
         }
         s.keys.forEach { k ->
@@ -52,6 +52,7 @@ object DesktopVaultAdapter : VaultAdapter {
                 put("label", k.label); put("type", k.type); put("publicKey", k.publicKey); put("privateKey", pk); secret("passphrase", k.passphraseAccount)
             }
         }
+        s.identities.forEach { i -> out["identity/${id(i.id)}"] = buildJsonObject { put("label", i.label); put("username", i.username); str("keyId", id(i.keyId)); secret("password", i.passwordAccount) } }
         s.snippets.forEach { n -> out["snippet/${id(n.id)}"] = buildJsonObject { put("name", n.name); put("script", n.script) } }
         s.forwards.forEach { f ->
             out["forward/${id(f.id)}"] = buildJsonObject {
@@ -76,6 +77,7 @@ object DesktopVaultAdapter : VaultAdapter {
             val d = r.data.takeIf { live(r) }
             when (r.kind) {
                 "host" -> secrets["host-pw-${r.id}"] = d?.s("password")
+                "identity" -> secrets["id-pw-${r.id}"] = d?.s("password")
                 "key" -> { secrets["key-${r.id}"] = d?.s("privateKey"); secrets["key-pp-${r.id}"] = d?.s("passphrase") }
             }
         }
@@ -101,9 +103,10 @@ object DesktopVaultAdapter : VaultAdapter {
                         val old = s.hosts.firstOrNull { it.id.lowercase() == r.id }
                         Host(id = r.id, label = d!!.s("label") ?: "", hostname = d.s("hostname") ?: "", port = d.i("port", 22), username = d.s("username") ?: "",
                             keyId = d.ref("keyId"), jumpHostId = d.ref("jumpHostId"), group = d.ref("groupId")?.let { groups[it] ?: nameOf[it] } ?: "",
-                            startupSnippetId = d.ref("startupSnippetId"), lastConnected = old?.lastConnected)
+                            startupSnippetId = d.ref("startupSnippetId"), lastConnected = old?.lastConnected, identityId = d.ref("identityId"))
                     } else null))
                     "key" -> s.copy(keys = s.keys.upsert({ it.id }, if (live(r)) SshKey(r.id, d!!.s("label") ?: "", d.s("type") ?: "", d.s("publicKey") ?: "") else null))
+                    "identity" -> s.copy(identities = s.identities.upsert({ it.id }, if (live(r)) Identity(r.id, d!!.s("label") ?: "", d.s("username") ?: "", d.ref("keyId")) else null))
                     "snippet" -> s.copy(snippets = s.snippets.upsert({ it.id }, if (live(r)) Snippet(r.id, d!!.s("name") ?: "", d.s("script") ?: "") else null))
                     "forward" -> s.copy(forwards = s.forwards.upsert({ it.id }, if (live(r)) PortForward(r.id, d!!.s("label") ?: "", d.ref("hostId") ?: "",
                         d.i("localPort", 8080), d.s("destination") ?: "127.0.0.1", d.i("destinationPort", 80), d.b("enabled", true)) else null))
@@ -129,11 +132,12 @@ object DesktopVaultAdapter : VaultAdapter {
         val live = ledger.filter { !it.deleted && it.data != null && understands(it) }
         val lost = if (vaultLost) SyncMerge.lost(ledger, snapshot().second, ::understands) else emptyList()
         apply(lost)
-        val have = Vault.s.let { s -> s.hosts.map { "host/${id(it.id)}" } + s.keys.map { "key/${id(it.id)}" } }.toSet()
+        val have = Vault.s.let { s -> s.hosts.map { "host/${id(it.id)}" } + s.keys.map { "key/${id(it.id)}" } + s.identities.map { "identity/${id(it.id)}" } }.toSet()
         val fix = HashMap<String, String?>()
         fun check(account: String, value: String?) { if (value != null && (Secrets.unreadable(account) || secretsLost && !Secrets.has(account))) fix[account] = value }
         for (r in live) if (r.key in have) when (r.kind) {
             "host" -> check("host-pw-${r.id}", r.data!!.s("password"))
+            "identity" -> check("id-pw-${r.id}", r.data!!.s("password"))
             "key" -> { check("key-${r.id}", r.data!!.s("privateKey")); check("key-pp-${r.id}", r.data.s("passphrase")) }
         }
         Secrets.setAll(fix)

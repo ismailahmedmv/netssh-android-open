@@ -50,6 +50,16 @@ class SshSessionTest : SshTestBase() {
         failed(h).let { assertTrue("did not accept the key" in it && "No password is saved" in it, it) }
     }
 
+    @Test fun identityFromAnAppleDevice() {
+        val sv = server(); val k = newKey(); sv.authorize(k)
+        val id = Identity("i1", "Shared", "u", null); Vault.update { it.copy(identities = listOf(id, Identity("i2", "Key", "u", k.id))) }
+        val h = saved(sv.host().copy(username = "", identityId = "i1"), null)
+        assertEquals("No password or key set for this host.", failed(h))
+        secrets[id.passwordAccount] = "pw"; connected(h)
+        val before = sv.logins.get(); connected(h.copy(identityId = "i2")); assertEquals(before, sv.logins.get(), "the key was enough")
+        assertEquals("Login failed. Check the username and password.", failed(h.copy(username = "other")), "the host's own username comes first")
+    }
+
     @Test fun missingPrivateKeyFallsBackToPassword() {
         val sv = server(); val k = newKey(); secrets.remove(k.secretAccount)
         connected(saved(sv.host(keyId = k.id)))

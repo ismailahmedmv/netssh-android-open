@@ -71,6 +71,7 @@ internal const val UNREADABLE = "This Windows account can't read the saved passw
             Field(hostname, { hostname = it; badHost = null }, "Hostname or IP", Modifier.weight(1f).onFocusChanged { if (!it.hasFocus) split() }, problem = badHost, onEnter = ::save)
             Field(port, { port = it; badPort = null }, "Port", Modifier.width(120.dp), problem = badPort, onEnter = ::save)
         }
+        Vault.identity(host.identityId)?.let { Hint("Uses the identity \"${it.label.ifBlank { it.username }}\" from your Apple device for what you leave empty here.", size = 12.sp) }
         Two { m ->
             Field(user, { user = it }, "Username", m, onEnter = ::save)
             Column(m) {

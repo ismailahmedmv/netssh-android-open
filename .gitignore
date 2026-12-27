@@ -17,3 +17,4 @@ app/libs/*.jar
 google-oauth.properties
 # your own key for crash reports
 app/sentry.properties
+build-emulator/

@@ -190,6 +190,7 @@ object SyncCenter {
             val d = r.data?.takeIf { !r.deleted } ?: continue
             when (r.kind) {
                 "host" -> s.hosts.firstOrNull { it.id.lowercase() == r.id }?.let { fix(it.passwordAccount, d.str("password")) }
+                "identity" -> s.identities.firstOrNull { it.id.lowercase() == r.id }?.let { fix(it.passwordAccount, d.str("password")) }
                 "key" -> s.keys.firstOrNull { it.id.lowercase() == r.id }?.let { fix(it.secretAccount, d.str("privateKey")); fix(it.passphraseAccount, d.str("passphrase")) }
             }
         }

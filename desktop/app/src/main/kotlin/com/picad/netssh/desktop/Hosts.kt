@@ -115,7 +115,7 @@ internal val Snapshot.groupNames get() = (hosts.map { it.group } + groups.values
                 }
             }
             itemsIndexed(shown, { _, h -> h.id }) { i, h ->
-                val login = v.keys.firstOrNull { it.id == h.keyId }?.let { "Key: ${it.label}" } ?: if (h.id in passwords) "Password" else "No login set"
+                val login = v.keys.firstOrNull { it.id == h.keyId }?.let { "Key: ${it.label}" } ?: if (h.id in passwords) "Password" else v.identities.firstOrNull { it.id == h.identityId }?.let { "Identity: ${it.label.ifBlank { it.username }}" } ?: "No login set"
                 HostRow(h, login, h == on, focused, i == 0, i == shown.lastIndex,
                     { picked = h.id; list.requestFocus() }, { app.connect(h) }, { picked = h.id; list.requestFocus(); menu = h.id to it }) { menu?.takeIf { it.first == h.id }?.let { Menu(actions(h), it.second) { menu = null } } }
             }

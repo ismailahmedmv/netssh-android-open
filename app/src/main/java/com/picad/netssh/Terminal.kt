@@ -28,11 +28,11 @@ import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 
-class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolean>, val alt: MutableState<Boolean>) : TerminalViewClient {
+class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolean>, val alt: MutableState<Boolean>, val resized: () -> Unit) : TerminalViewClient {
     var fontPx = 36
     override fun onScale(scale: Float): Float {
         if (scale < 0.9f || scale > 1.1f) {
-            fontPx = (fontPx * (if (scale > 1f) 1.08f else 0.93f)).toInt().coerceIn(16, 90); view()?.setTextSize(fontPx); return 1f
+            fontPx = (fontPx * (if (scale > 1f) 1.08f else 0.93f)).toInt().coerceIn(16, 90); view()?.setTextSize(fontPx); resized(); return 1f
         }
         return scale
     }
@@ -68,9 +68,13 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
     var viewRef by remember { mutableStateOf<TerminalView?>(null) }
     var sheet by remember { mutableStateOf("") }
     var plusMenu by remember { mutableStateOf(false) }; var sessMenu by remember { mutableStateOf(false) }
-    val client = remember { NetViewClient({ viewRef }, ctrl, alt) }
+    val shown by rememberUpdatedState(s)   // the view stays when another session is chosen
+    val client = remember { NetViewClient({ viewRef }, ctrl, alt) { shown.checkResize() } }
     DisposableEffect(Unit) { onDispose { viewRef?.let { v -> (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0) } } }
     when (sheet) { "snip" -> { SnippetsScreen(s) { sheet = "" }; return }; "sftp" -> { SftpScreen(s) { sheet = "" }; return } }
+
+    // The icons in the phone's status bar must fit the terminal here, not the rest of the app.
+    DisposableEffect(theme.light) { Look.terminalLight.value = theme.light; onDispose { Look.terminalLight.value = null } }
 
     fun key(seq: String) { s.send(seq); viewRef?.requestFocus() }
     fun arrow(c: Char) = key(if (s.term.emulator.isCursorKeysApplicationMode) "\u001bO$c" else "\u001b[$c")
@@ -83,11 +87,12 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
                 setTextSize(client.fontPx); setTypeface(Typeface.MONOSPACE)
                 isFocusable = true; isFocusableInTouchMode = true
                 s.applyTheme(); attachSession(s.term)
-                viewRef = this; Sessions.viewRefresh = { onScreenUpdated() }
-                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> post { s.checkResize() } }
+                viewRef = this; Sessions.viewRefresh = { if (viewRef === this) onScreenUpdated() }
+                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> post { shown.checkResize() } }
                 post { requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(this, 0) }
             }
-        }, update = { v -> if (v.mTermSession != s.term) { s.applyTheme(); v.attachSession(s.term); v.onScreenUpdated() } })
+        }, update = { v -> if (v.mTermSession != s.term) { s.applyTheme(); v.attachSession(s.term); v.onScreenUpdated(); s.checkResize() } },
+            onRelease = { viewRef = null; Sessions.viewRefresh = null })
 
         Column(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 8.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

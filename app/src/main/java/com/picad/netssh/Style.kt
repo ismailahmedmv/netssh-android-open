@@ -41,7 +41,11 @@ fun paletteFor(style: String, appearance: String, systemDark: Boolean): Palette 
     }
 }
 
-object Look { val p = mutableStateOf(paletteFor("iOS 27", "Dark", true)) }
+object Look {
+    val p = mutableStateOf(paletteFor("iOS 27", "Dark", true))
+    /** Whether the terminal on the screen is light. Null: no terminal. */
+    val terminalLight = mutableStateOf<Boolean?>(null)
+}
 
 val Navy: Color get() = Look.p.value.bg
 val Panel: Color get() = Look.p.value.panel

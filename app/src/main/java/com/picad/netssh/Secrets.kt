@@ -18,7 +18,10 @@ object Secrets {
 
     fun init(ctx: Context) { prefs = ctx.getSharedPreferences("secrets", Context.MODE_PRIVATE) }
 
-    private fun key(): SecretKey {
+    /** Asking the Keystore takes some milliseconds each time, and a sync asks for every secret. */
+    @Volatile private var known: SecretKey? = null
+    private fun key(): SecretKey = known ?: synchronized(this) { known ?: load().also { known = it } }
+    private fun load(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
         val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
