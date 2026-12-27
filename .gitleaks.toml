@@ -1,0 +1,61 @@
+# gitleaks rules for NET SSH: the built-in rules plus a few for the services this project uses.
+# Run with scripts/secrets-scan.sh. The allowlist is the baseline: what was already there and is harmless, value by value, so
+# that a new key is reported wherever it is, in the tests too. Add only values that are public by design or made up, and say why.
+# NEVER add a real key to make a check pass: replace that key instead.
+title = "NET SSH"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "supabase-management-token"
+description = "Supabase Management API personal access token"
+regex = '''\bsbp_[0-9a-f]{40}\b'''
+keywords = ["sbp_"]
+
+[[rules]]
+id = "supabase-service-role-key"
+description = "Supabase service_role JWT. Never put it in an app or a commit."
+# base64 of "role":"service_role" at either of the three byte alignments
+regex = '''eyJ[A-Za-z0-9_-]*(?:InJvbGUiOiJzZXJ2aWNlX3JvbGUi|Jyb2xlIjoic2VydmljZV9yb2xl|icm9sZSI6InNlcnZpY2Vfcm9s)[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+'''
+keywords = ["eyj"]
+
+[[rules]]
+id = "sentry-auth-token"
+description = "Sentry organization or user auth token. DSNs are public and fine."
+regex = '''\b(?:sntrys_[A-Za-z0-9+/=_-]{40,}|sntryu_[0-9a-f]{64})\b'''
+keywords = ["sntrys_", "sntryu_"]
+
+[allowlist]
+description = "Public by design, or fake test data"
+paths = [
+  '''(^|/)build/''',
+  '''^\.gradle/''',
+]
+regexes = [
+  # KeyGen.kt writes a new key file: a template, not a key.
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----\\n\$\{b64\(''',
+  # The made-up key of the sync test data.
+  '''^18465cade096c185b5f60765891fca3f74477e23fd9b6fc88faf7831a91753ac$''',
+  # KeyGenTest.kt and VaultPagesTest.kt: keys made for the tests, which no server knows, and code that only names the header.
+  '''^-----BEGIN EC PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,DEF11CF9E1812BA25265F371DAB638C6\n''',
+  '''^-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGbMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAhQrvZhxWpDdQICCAAw\n''',
+  '''^-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIHsMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAiDdcgUndXLAgICCAAw\n''',
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABBw\nHGtod14di''',
+  '''^-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEILDpo/48slXbzEd2Fir7HcB0wDh\+gyP2rG5fqtfBcHhw\n''',
+  '''^-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgVqgbLdpSw3O2HEWi\n''',
+  '''^-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIFaoGy3aUsNzthxFooE7abLlQKJBbxpl''',
+  '''^-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA9vXqcS\+jZ1Kvb831O2Wc9catsbnInbPg3uxiA12K05\n''',
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----"\), k\.privateKey\.lines''',
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----\\nAAAA\\n-----END OPENSSH PRIVATE KEY-----''',
+  '''^-----BEGIN PRIVATE KEY-----\\n\$\{java\.util\.Base64''',
+  # The Supabase anon key in Sync.kt: public by design, RLS protects the data. This matches only a token whose
+  # payload starts {"iss":"supabase","ref":"eodluarkjqjraknqukmq","role":"anon", so a service_role key still fails.
+  '''eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVvZGx1YXJranFqcmFrbnF1a21xIiwicm9sZSI6ImFub24i''',
+]
+
+[[rules]]
+id = "android-keystore-password"
+description = "Play upload keystore password written into code (it belongs outside the code)"
+regex = '''(?i)(?:storePassword|keyPassword)\s*=\s*"[^"$]{6,}"'''
+keywords = ["storepassword", "keypassword"]

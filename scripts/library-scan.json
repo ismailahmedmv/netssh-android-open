@@ -1,0 +1,8 @@
+{
+  "copied": [
+    {"ecosystem": "Maven", "name": "org.jetbrains.jediterm:jediterm-core", "note": "desktop/jediterm, version 3.76. No version here, so any published hole is reported"},
+    {"ecosystem": "Maven", "name": "org.jetbrains.jediterm:jediterm-ui", "note": "the same"},
+    {"ecosystem": "Maven", "name": "com.github.termux.termux-app:terminal-emulator", "note": "app/libs, version v0.118.1"}
+  ],
+  "known": []
+}

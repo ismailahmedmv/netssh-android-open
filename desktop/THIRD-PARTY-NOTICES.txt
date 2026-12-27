@@ -13,7 +13,7 @@ The Java runtime (OpenJDK) is under the GNU General Public License version 2 wit
 Its licenses and notices are in the "runtime/legal" folder.
 
 ----------------------------------------------------------------------
-Bouncy Castle 1.81
+Bouncy Castle 1.87
 Copyright (c) 2000-2025 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org).
 
 SLF4J 2.0.17

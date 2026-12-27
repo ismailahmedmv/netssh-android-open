@@ -103,7 +103,8 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
           access_token_lifetime: 900s
           create_credentials_file: false
-          export_environment_variables: false   # the project's name would show in the public log
+          # Without this, later steps print the Google project name in the public log.
+          export_environment_variables: false
       - name: Upload
         env:
           PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
