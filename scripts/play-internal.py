@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Signs a release bundle and puts it on Google Play's internal testing track. Used by .github/workflows/play-internal.yml.
+
+    play-internal.py sign BUNDLE           needs ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD
+    play-internal.py upload BUNDLE CODE    needs PLAY_TOKEN, a Google access token for the Play Developer API
+
+It never touches another track, and it stops if Google is reviewing other changes, because publishing would cancel that review.
+Nothing changes on Google Play until the last call, the commit.
+"""
+import base64, json, os, pathlib, subprocess, sys, tempfile, urllib.error, urllib.request
+
+PACKAGE = "com.picad.netssh"
+ALIAS = "upload"
+TRACKS = ("internal", "qa")   # Google uses both names for the internal testing track
+API = os.environ.get("PLAY_API", "https://androidpublisher.googleapis.com")
+
+
+def sign(bundle):
+    store, password = os.environ.get("ANDROID_KEYSTORE_BASE64", ""), os.environ.get("ANDROID_KEYSTORE_PASSWORD", "")
+    if not store or not password:
+        sys.exit("The upload key is not set up in the play-testing environment.")
+    with tempfile.TemporaryDirectory() as folder:   # readable by this user only, deleted at the end
+        key = pathlib.Path(folder, "upload.jks")
+        key.write_bytes(base64.b64decode("".join(store.split()), validate=True))
+        env = {k: v for k, v in os.environ.items() if k != "ANDROID_KEYSTORE_BASE64"}
+        run = subprocess.run(["jarsigner", "-keystore", str(key), "-storepass:env", "ANDROID_KEYSTORE_PASSWORD",
+                              "-keypass:env", "ANDROID_KEYSTORE_PASSWORD", bundle, ALIAS], env=env, capture_output=True, text=True)
+    if run.returncode:
+        sys.exit("Signing failed: " + run.stdout.strip()[-500:])
+    check = subprocess.run(["jarsigner", "-verify", bundle], capture_output=True, text=True)
+    if check.returncode or "jar verified" not in check.stdout:
+        sys.exit("The signed bundle didn't pass the check.")
+    print("Signed with the upload key.")
+
+
+def call(method, path, body=None, data=None, timeout=60):
+    headers = {"Authorization": "Bearer " + os.environ["PLAY_TOKEN"]}
+    if data is not None:
+        headers["Content-Type"] = "application/octet-stream"
+    elif body is not None:
+        data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+    elif method == "POST":
+        data = b""
+    request = urllib.request.Request(API + path, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            return json.loads(answer.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        text = error.read().decode(errors="replace")
+        try:
+            text = json.loads(text)["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            text = text[:500]
+        sys.exit(f"Google Play answered {error.code}: {text}")
+
+
+def upload(bundle, code):
+    edits = f"/androidpublisher/v3/applications/{PACKAGE}/edits"
+    edit = f"{edits}/{call('POST', edits, body={})['id']}"
+
+    tracks = {t["track"]: t for t in call("GET", f"{edit}/tracks").get("tracks", [])}
+    track = next((name for name in TRACKS if name in tracks), TRACKS[0])
+    used = [int(c) for t in tracks.values() for r in t.get("releases", []) for c in r.get("versionCodes", [])]
+    used += [b["versionCode"] for b in call("GET", f"{edit}/bundles").get("bundles", [])]
+    if used and code <= max(used):
+        sys.exit(f"Google Play already has version code {max(used)}, so {code} is too low. Nothing was changed.")
+
+    sent = call("POST", f"/upload{edit}/bundles?uploadType=media", data=pathlib.Path(bundle).read_bytes(), timeout=600)
+    if sent["versionCode"] != code:
+        sys.exit(f"The bundle has version code {sent['versionCode']}, not {code}. Nothing was changed.")
+    call("PUT", f"{edit}/tracks/{track}",
+         body={"track": track, "releases": [{"versionCodes": [str(code)], "status": "completed"}]})
+    call("POST", f"{edit}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW")
+    print(f"Version code {code} is on the internal testing track.")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["sign"] and len(sys.argv) == 3:
+        sign(sys.argv[2])
+    elif sys.argv[1:2] == ["upload"] and len(sys.argv) == 4:
+        upload(sys.argv[2], int(sys.argv[3]))
+    else:
+        sys.exit(__doc__)
