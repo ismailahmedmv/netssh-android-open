@@ -11,8 +11,10 @@ IMAGE="system-images;android-$API;google_apis;x86_64"
 if [ "$PART" != apks ] && ! adb devices | grep -q "emulator-"; then
   [ -w /dev/kvm ] || sudo chmod 666 /dev/kvm
   (set +o pipefail; yes | sdkmanager emulator platform-tools "$IMAGE" > "$OUT/sdk.log" 2>&1) || { tail "$OUT/sdk.log"; exit 1; }
+  export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"   # the two tools look in different folders without it
   avdmanager create avd -f -n netssh -k "$IMAGE" -d pixel_7 > /dev/null < <(echo no)
   nohup emulator -avd netssh -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > "$OUT/emulator.log" 2>&1 &
+  sleep 5; kill -0 $! || { cat "$OUT/emulator.log"; exit 1; }
   timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
   for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
 fi
