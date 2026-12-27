@@ -85,7 +85,7 @@ class ScreensTest : Base() {
         type("Port", "2200"); type("Username", "me"); type("Password", "secret"); type("Group", "Lab"); tap("Save")
         val h = Vault.s.hosts.single(); assertEquals(listOf("One", "one.example.com", 2200, "me", "Lab"), listOf(h.label, h.hostname, h.port, h.username, h.group)); assertEquals("secret", Secrets.get(h.passwordAccount))
         tap("Lab"); tap("More"); tap("Duplicate"); assertEquals(2, Vault.s.hosts.size); assertEquals("secret", Secrets.get(Vault.s.hosts[1].passwordAccount))
-        rule.onAllNodesWithContentDescription("More").onFirst().performClick(); tap("Delete"); ready(); tap("Delete"); assertEquals(1, Vault.s.hosts.size); back()
+        rule.onAllNodesWithContentDescription("More").onFirst().performClick(); tap("Delete"); ready(); tap("Delete"); assertEquals(1, Vault.s.hosts.size); back(); waitFor("the way back out of the group") { shown("Keychain") }
         tap("Keychain"); tap("Add key"); tap("Generate Ed25519 key"); type("Label", "mine"); tap("OK"); assertTrue(shown("ssh-ed25519 AAAA")); tap("Copy public key"); assertEquals("mine", Vault.s.keys.single().label)
         tap("Snippets"); tap("Add snippet"); type("Name", "List"); type("Command", "ls -l"); tap("Save"); assertEquals("ls -l", Vault.s.snippets.single().script)
         tap("Port Forwarding"); tap("Add rule"); type("Label", "web"); type("Local port", "8088"); tap("Save"); assertEquals(8088, Vault.s.forwards.single().localPort)

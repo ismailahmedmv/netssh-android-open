@@ -47,7 +47,8 @@ abstract class Base {
     fun waitFor(what: String, ms: Long = 20_000, ok: () -> Boolean) = try { rule.waitUntil(ms) { ok() } } catch (e: Throwable) { picture("failed-$what"); throw AssertionError("Timed out waiting for: $what", e) }
     /** Questions take an answer only after a moment, counted by the test's own clock and not by a sleep. */
     fun ready() { rule.mainClock.advanceTimeBy(800); rule.waitForIdle() }
-    fun back() { ins.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(400); rule.waitForIdle() }
+    /** The pause before it: a dialog that is still closing would take the Back. */
+    fun back() { rule.waitForIdle(); Thread.sleep(500); ins.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(400); rule.waitForIdle() }
 
     fun picture(name: String) {
         rule.waitForIdle(); Thread.sleep(350); val b = ins.uiAutomation.takeScreenshot() ?: return
