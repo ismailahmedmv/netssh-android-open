@@ -27,7 +27,7 @@ class CoreTest : Base() {
     private fun text() = Sessions.active.value?.term?.emulator?.screen?.transcriptText.orEmpty()
     private fun connect(trust: Boolean = true) {
         open(); tap("Test", true)
-        if (trust) { waitFor("the question about the host key") { shown("can't be established") }; Thread.sleep(800); tap("Trust & Save") }
+        if (trust) { waitFor("the question about the host key") { shown("can't be established") }; ready(); tap("Trust & Save") }
         waitFor("the connection") { s.connected.value }
     }
     private fun run(cmd: String, answer: String, ms: Long = 20_000) { ins.runOnMainSync { s.send(cmd + "\n") }; waitFor("answer to $cmd", ms) { text().contains(answer) } }
@@ -41,11 +41,11 @@ class CoreTest : Base() {
     }
 
     @Test fun refusals() {
-        open(); tap("Test", true); waitFor("the question") { shown("can't be established") }; Thread.sleep(800); tap("Cancel")
+        open(); tap("Test", true); waitFor("the question") { shown("can't be established") }; ready(); tap("Cancel")
         waitFor("the refusal") { text().contains("was not accepted") }; assertTrue("Cancel must not look like an attack", !text().contains("CHANGED"))
         ins.runOnMainSync { Sessions.close(s); Vault.update { it.copy(knownHosts = listOf(KnownHost("10.0.2.2:$port", "ssh-ed25519", "SHA256:wrong"))) } }
         tap("Test", true); waitFor("the warning about a changed key") { text().contains("CHANGED") }; picture("core changed key"); ins.runOnMainSync { Sessions.close(s); Vault.update { it.copy(knownHosts = emptyList()) } }
-        Secrets.set(host.passwordAccount, "wrong"); tap("Test", true); waitFor("the question") { shown("can't be established") }; Thread.sleep(800); tap("Trust & Save"); waitFor("the refused password", 40_000) { text().contains("Login failed") }
+        Secrets.set(host.passwordAccount, "wrong"); tap("Test", true); waitFor("the question") { shown("can't be established") }; ready(); tap("Trust & Save"); waitFor("the refused password", 40_000) { text().contains("Login failed") }
     }
 
     /** Longest time the main thread was busy while [block] ran. A tap waits that long. */
@@ -99,7 +99,7 @@ class CoreTest : Base() {
         tap("Add"); tap("SFTP Files"); waitFor("the file list") { shown("netssh-files") }; tap("netssh-files", true); waitFor("the folder") { shown("a.txt") }; picture("core files")
         tap("New folder"); type("Name", "sub"); tap("OK"); waitFor("the new folder") { shown("sub") }
         rule.onAllNodesWithContentDescription("More").onLast().performClick(); tap("Rename"); rule.onNode(hasSetTextAction()).performTextReplacement("b.txt"); tap("OK"); waitFor("the new name") { shown("b.txt") && !shown("a.txt") }
-        rule.onAllNodesWithContentDescription("More").onLast().performClick(); tap("Delete"); Thread.sleep(700); tap("Delete"); waitFor("the file is gone") { !shown("b.txt") }
+        rule.onAllNodesWithContentDescription("More").onLast().performClick(); tap("Delete"); ready(); tap("Delete"); waitFor("the file is gone") { !shown("b.txt") }
         tap("Back"); run("ls netssh-files; echo left-\$((6+1))", "left-7"); assertTrue(text().contains("sub"))
     }
 }

@@ -210,7 +210,7 @@ class SshSession(val host: Host) : TerminalSessionClient {
             while (true) { val n = inp.read(buf); if (n < 0) break; feed.put(buf, n) }
             say("\r\n\u001b[33m[Session closed]\u001b[0m\r\n")
         } catch (e: Exception) {
-            if (!closed) say("\r\n\u001b[31m${friendlySshError(e)}\u001b[0m\r\n")
+            if (!closed) say("\r\n\u001b[91m${friendlySshError(e)}\u001b[0m\r\n")
         } finally {
             main.post { connected.value = false; status.value = "Disconnected" }
             SshBridge.close(term); feeder?.interrupt(); input.clear()   // nobody reads what is typed any more
@@ -251,7 +251,7 @@ class SshSession(val host: Host) : TerminalSessionClient {
                     }
                 }
                 say("\u001b[2mForwarding localhost:${f.localPort} → ${f.remoteHost}:${f.remotePort}\u001b[0m\r\n")
-            }.onFailure { say("\u001b[31mPort ${f.localPort}: ${if (it is BindException) "already in use on this device." else friendlySshError(it)}\u001b[0m\r\n") }
+            }.onFailure { say("\u001b[91mPort ${f.localPort}: ${if (it is BindException) "already in use on this device." else friendlySshError(it)}\u001b[0m\r\n") }
         }
     }
 

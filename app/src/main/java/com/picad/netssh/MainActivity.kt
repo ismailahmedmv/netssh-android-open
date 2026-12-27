@@ -159,14 +159,14 @@ enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.
             Row(Modifier.weight(1f).height(64.dp).card(32.dp, p.bar), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 Tab.entries.forEach { t -> val on = tab == t
                     Column(Modifier.weight(1f).clickable { tab = t }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        CompositionLocalProvider(LocalContentColor provides if (on) Accent else Muted) { icon(t); Text(t.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) } } }
+                        CompositionLocalProvider(LocalContentColor provides if (on) Accent else Muted) { icon(t); Text(t.label, fontSize = 11.sp.atMost(1.4f), fontWeight = FontWeight.SemiBold, maxLines = 1) } } }
             }
         } else NavigationBar(containerColor = p.bar, tonalElevation = 0.dp) {
-            Tab.entries.forEach { t -> NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { icon(t) }, label = { Text(t.label, fontSize = 12.sp) },
+            Tab.entries.forEach { t -> NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { icon(t) }, label = { Text(t.label, fontSize = 12.sp.atMost(1.3f), maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, indicatorColor = Color.Transparent, selectedTextColor = Accent, unselectedIconColor = Muted, unselectedTextColor = Muted)) }
         }
     }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize().background(Navy)) {
+        Box(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize().background(Navy)) {
             when (tab) { Tab.Vaults -> VaultScreen(); Tab.Connections -> ConnectionsScreen(); Tab.Settings -> SettingsScreen() }
         }
     }

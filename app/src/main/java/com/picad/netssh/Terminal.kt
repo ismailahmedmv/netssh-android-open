@@ -141,4 +141,4 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
 
 @Composable fun KeyText(label: String, on: Boolean = false, onClick: () -> Unit) =
     Box(Modifier.height(36.dp).widthIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).background(if (on) Accent else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = if (on) OnAccent else Accent, fontSize = if (label.contains("\n")) 10.sp else 15.sp, textAlign = TextAlign.Center, lineHeight = 11.sp) }
+        Text(label, color = if (on) OnAccent else Accent, fontSize = (if (label.contains("\n")) 10.sp else 15.sp).atMost(1.3f), textAlign = TextAlign.Center, lineHeight = 11.sp.atMost(1.3f)) }

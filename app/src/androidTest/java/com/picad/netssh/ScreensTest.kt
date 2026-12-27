@@ -13,7 +13,7 @@ class ScreensTest : Base() {
 
     /** Opens every screen, dialog and menu, and calls [look] on each. */
     private fun walk(look: (String) -> Unit) {
-        fun dialog(name: String, close: String = "Cancel") { look(name); Thread.sleep(700); tap(close) }
+        fun dialog(name: String, close: String = "Cancel") { look(name); ready(); tap(close) }
         look("Hosts")
         rule.onAllNodesWithContentDescription("More").onFirst().performClick(); look("Host menu"); tap("Edit"); look("Edit host"); tap("Save")
         tap("Production"); look("Group"); back()
@@ -56,7 +56,7 @@ class ScreensTest : Base() {
     /** Google's accessibility checks: names for buttons, size of what can be tapped, contrast. */
     @Test fun accessibility() {
         rule.enableAccessibilityChecks(AccessibilityValidator().setRunChecksFromRootView(true).setThrowExceptionFor(null)
-            .addCheckListener { _, results -> results.filter { it.type == AccessibilityCheckResultType.ERROR || it.type == AccessibilityCheckResultType.WARNING }.forEach { r -> now += "${r.type} ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)}" } })
+            .addCheckListener { _, results -> results.filter { it.type == AccessibilityCheckResultType.ERROR || it.type == AccessibilityCheckResultType.WARNING }.forEach { r -> now += "${r.type} ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)} ${r.element?.className} ${r.element?.boundsInScreen}" } })
         for (mode in listOf("Light", "Dark")) { ins.runOnMainSync { Sample.fill(mode = mode) }; open()
             walk { s -> now.clear(); val roots = rule.onAllNodes(isRoot()); for (i in roots.fetchSemanticsNodes().indices) runCatching { roots[i].tryPerformAccessibilityChecks() }; now.forEach { access += "$mode, $s: $it" } } }
         report("accessibility", access)
@@ -67,9 +67,9 @@ class ScreensTest : Base() {
     @Test fun settingsAreKept() {
         ins.runOnMainSync { Sample.fill() }; open(); tap("Settings")
         tap("Glass"); tap("Light"); tap("Dracula"); tap("Backspace sends Ctrl+H"); tap("Keep screen on during sessions"); tap("Block screenshots"); tap("Block screenshots")
-        rule.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo)).performScrollTo().performTouchInput { swipe(centerLeft, centerRight) }
+        rule.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo)).performScrollTo().performTouchInput { swipe(center, centerRight) }
         rule.waitForIdle(); val s = Vault.s.settings
-        assertEquals(Settings(theme = "Dracula", fontSize = s.fontSize, backspaceCtrlH = true, keepScreenOn = false, uiStyle = "Liquid Glass", appearance = "Light"), s); assertTrue("the slider moves", s.fontSize > 13)
+        assertEquals(Settings(theme = "Dracula", fontSize = s.fontSize, backspaceCtrlH = true, keepScreenOn = false, uiStyle = "Liquid Glass", appearance = "Light"), s); assertTrue("the slider moves, now ${s.fontSize}", s.fontSize > 16)
         ins.runOnMainSync { Vault.init(app) }; assertEquals(s, Vault.s.settings)
     }
 
@@ -79,10 +79,10 @@ class ScreensTest : Base() {
         type("Port", "2200"); type("Username", "me"); type("Password", "secret"); type("Group", "Lab"); tap("Save")
         val h = Vault.s.hosts.single(); assertEquals(listOf("One", "one.example.com", 2200, "me", "Lab"), listOf(h.label, h.hostname, h.port, h.username, h.group)); assertEquals("secret", Secrets.get(h.passwordAccount))
         tap("Lab"); tap("More"); tap("Duplicate"); assertEquals(2, Vault.s.hosts.size); assertEquals("secret", Secrets.get(Vault.s.hosts[1].passwordAccount))
-        rule.onAllNodesWithContentDescription("More").onFirst().performClick(); tap("Delete"); Thread.sleep(700); tap("Delete"); assertEquals(1, Vault.s.hosts.size); back()
+        rule.onAllNodesWithContentDescription("More").onFirst().performClick(); tap("Delete"); ready(); tap("Delete"); assertEquals(1, Vault.s.hosts.size); back()
         tap("Keychain"); tap("Add key"); tap("Generate Ed25519 key"); type("Label", "mine"); tap("OK"); assertTrue(shown("ssh-ed25519 AAAA")); tap("Copy public key"); assertEquals("mine", Vault.s.keys.single().label)
         tap("Snippets"); tap("Add snippet"); type("Name", "List"); type("Command", "ls -l"); tap("Save"); assertEquals("ls -l", Vault.s.snippets.single().script)
         tap("Port Forwarding"); tap("Add rule"); type("Label", "web"); type("Local port", "8088"); tap("Save"); assertEquals(8088, Vault.s.forwards.single().localPort)
-        tap("Delete"); Thread.sleep(700); tap("Delete"); assertTrue(Vault.s.forwards.isEmpty())
+        tap("Delete"); ready(); tap("Delete"); assertTrue(Vault.s.forwards.isEmpty())
     }
 }

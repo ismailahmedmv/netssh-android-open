@@ -65,7 +65,7 @@ import java.util.EnumSet
         Column(Modifier.padding(pad)) {
             Text(path, color = Cyan, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { Text(it, color = Color(0xFFFF6B6B), modifier = Modifier.padding(16.dp)) }
+            error?.let { Text(it, color = Danger, modifier = Modifier.padding(16.dp)) }
             LazyColumn {
                 if (path != "/") item { Row2("..", "Parent folder", { Icon(Icons.Default.DriveFolderUpload, null, tint = Color.Gray) }) { load(path.substringBeforeLast('/', "").ifEmpty { "/" }) } }
                 items(items, key = { it.path }) { f ->

@@ -77,7 +77,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
         lead(); Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 1)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         trailing()
     }
@@ -124,7 +124,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
                         row.forEach { (g, l) ->
                             Row(Modifier.weight(1f).padding(4.dp).clip(RoundedCornerShape(Radius)).card().clickable { group = g }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconTile(Icons.Default.Folder, Color(0xFF3D7BF7)); Spacer(Modifier.width(10.dp))
-                                Column { Text(g, color = Ink, fontWeight = FontWeight.Medium, maxLines = 1); Text("${l.size} host${if (l.size == 1) "" else "s"}", color = Muted, fontSize = 12.sp) }
+                                Column { Text(g, color = Ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis); Text("${l.size} host${if (l.size == 1) "" else "s"}", color = Muted, fontSize = 12.sp) }
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -179,7 +179,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
                 placeholder = { if (saved.isNotEmpty()) Text("Using saved password") })
             Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(useForHost, { useForHost = it }); Text("Use this key for the host from now on", fontSize = 14.sp) }
             if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("Adding key…") }
-            result?.let { (ok, m) -> Text(m, color = if (ok) Accent else Color(0xFFFF6B6B), fontSize = 14.sp) }
+            result?.let { (ok, m) -> Text(m, color = if (ok) Accent else Danger, fontSize = 14.sp) }
         } },
         confirmButton = {
             if (result?.first == true) TextButton(onDone) { Text("Done") }
@@ -339,7 +339,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
             val used = when (val n = v.hosts.count { it.keyId == k.id }) { 0 -> ""; 1 -> "1 host uses this key. It will need a saved password instead. "; else -> "$n hosts use this key. They will need a saved password instead. " }
             ask = DeleteQuestion("Delete key “${k.label}”?", used + "The private key is removed from this phone and can't be recovered.") {
                 Secrets.set(k.secretAccount, null); Secrets.set(k.passphraseAccount, null); Vault.update { s -> s.copy(keys = s.keys.filter { it.id != k.id }, deleted = s.deleted + k.id) } }
-        }) { Text("Delete", color = Color(0xFFFF6B6B)) } }) }
+        }) { Text("Delete", color = Danger) } }) }
 }
 
 @Composable fun PasteKeyDialog(onDone: () -> Unit) {
@@ -347,9 +347,9 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDone, title = { Text("Paste private key") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true)
-        OutlinedTextField(pem, { pem = it }, label = { Text("Private key (PEM / OpenSSH)") }, minLines = 5, maxLines = 8, textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp))
+        OutlinedTextField(pem, { pem = it }, label = { Text("Private key (PEM / OpenSSH)", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }, minLines = 5, maxLines = 8, textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp))
         OutlinedTextField(pp, { pp = it }, label = { Text("Passphrase (optional)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-        error?.let { Text(it, color = Color(0xFFFF6B6B)) } } },
+        error?.let { Text(it, color = Danger) } } },
         confirmButton = { TextButton({
             val r = runCatching { KeyGen.importKey(pem, pp, label.ifBlank { "key" }) }
             r.onSuccess { i ->
@@ -372,7 +372,7 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
     if (q == null) return
     val ready = readyToAnswer(q)
     AlertDialog({ if (ready) onDone() }, title = { Text(q.title) }, text = { Text(q.text) },
-        confirmButton = { TextButton({ onDone(); q.delete() }, enabled = ready, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF6B6B))) { Text(q.yes) } },
+        confirmButton = { TextButton({ onDone(); q.delete() }, enabled = ready, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text(q.yes) } },
         dismissButton = { TextButton(onDone, enabled = ready) { Text("Cancel") } })
 }
 
@@ -460,7 +460,7 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
             }
             Row2("Known Hosts", "${v.knownHosts.size} trusted", { Icon(Icons.Default.Fingerprint, null, tint = Muted) }, card = false) { page = "known" }
             Section("Networking")
-            Row2("Port Forwarding", "${v.forwards.size} rules", { Icon(Icons.Default.SwapHoriz, null, tint = Accent) }, card = false) { page = "fwd" }
+            Row2("Port Forwarding", "${v.forwards.size} rule${if (v.forwards.size == 1) "" else "s"}", { Icon(Icons.Default.SwapHoriz, null, tint = Accent) }, card = false) { page = "fwd" }
             Section("About")
             Row2("Privacy Policy", "How your data is handled", { Icon(Icons.Default.Shield, null, tint = Cyan) }, card = false) { uri.openUri("https://ismailahmedmv.github.io/netssh/privacy.html") }
             Row2("Support", "ismailahmedmv.github.io/netssh", { Icon(Icons.Default.HelpOutline, null, tint = Cyan) }, card = false) { uri.openUri("https://ismailahmedmv.github.io/netssh/support.html") }
@@ -471,11 +471,11 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
 
 @Composable fun ChoiceRow(label: String, options: List<String>, sel: String, show: (String) -> String = { it }, pick: (String) -> Unit) =
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Ink, modifier = Modifier.width(70.dp))
+        Text(label, color = Ink, modifier = Modifier.widthIn(min = 70.dp).padding(end = 8.dp), maxLines = 1)
         Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Chip).padding(3.dp)) {
             options.forEach { o -> val on = o == sel
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) Accent else Color.Transparent).clickable { pick(o) }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    Text(show(o), color = if (on) OnAccent else Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium) } }
+                    Text(show(o), color = if (on) OnAccent else Ink, fontSize = 13.sp.atMost(1.4f), fontWeight = FontWeight.Medium, maxLines = 1) } }
         }
     }
 
@@ -519,7 +519,7 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
         var lp by remember { mutableStateOf("8080") }; var rh by remember { mutableStateOf("127.0.0.1") }; var rp by remember { mutableStateOf("80") }
         var problem by remember { mutableStateOf<String?>(null) }
         AlertDialog({ add = false }, title = { Text("New local forward") }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            problem?.let { Text(it, color = Color(0xFFFF6B6B)) }
+            problem?.let { Text(it, color = Danger) }
             OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true)
             Picker("Host", v.hosts.map { it.id to it.title }, hostId) { hostId = it }
             OutlinedTextField(lp, { lp = it }, label = { Text("Local port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
@@ -570,7 +570,7 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
                 AuthButton(if (Account.hasSyncPassword) "Change sync password" else "Set sync password", Icons.Default.Lock, !busy) { passDlg = true }
                 AuthButton("Sync now", Icons.Default.Sync, !busy && Account.hasSyncPassword, primary = true) { Account.syncNow() }
                 AuthButton("Sign out", Icons.AutoMirrored.Filled.ArrowBack, !busy) { Account.signOut() }
-                TextButton({ confirmDelete = true }, enabled = !busy) { Text("Delete account", color = Color(0xFFFF6B6B)) }
+                TextButton({ confirmDelete = true }, enabled = !busy) { Text("Delete account", color = Danger) }
                 // Sign-in methods. No Apple row on Android.
                 LaunchedEffect(acct.userId) { Account.loadIdentities() }
                 val ids = Account.identities.value
@@ -613,7 +613,7 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
     }
     if (confirmDelete) AlertDialog({ confirmDelete = false }, title = { Text("Delete account?") },
         text = { Text("This permanently deletes your account and the encrypted vault stored for sync. Hosts and keys on this device are kept.") },
-        confirmButton = { TextButton({ confirmDelete = false; Account.deleteAccount() }) { Text("Delete", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton({ confirmDelete = false; Account.deleteAccount() }) { Text("Delete", color = Danger) } },
         dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } })
 }
 

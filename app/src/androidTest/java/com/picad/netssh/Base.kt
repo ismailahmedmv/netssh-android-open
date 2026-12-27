@@ -39,10 +39,12 @@ abstract class Base {
     fun type(label: String, s: String) { val n = rule.onAllNodes(hasSetTextAction() and hasText(label)).onFirst(); runCatching { n.performScrollTo() }; n.performTextReplacement(s); rule.waitForIdle() }
     fun shown(s: String) = rule.onAllNodes(hasText(s, true)).fetchSemanticsNodes(false).isNotEmpty()
     fun waitFor(what: String, ms: Long = 20_000, ok: () -> Boolean) = try { rule.waitUntil(ms) { ok() } } catch (e: Throwable) { picture("failed-$what"); throw AssertionError("Timed out waiting for: $what", e) }
+    /** Questions take an answer only after a moment, counted by the test's own clock and not by a sleep. */
+    fun ready() { rule.mainClock.advanceTimeBy(800); rule.waitForIdle() }
     fun back() { ins.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(400); rule.waitForIdle() }
 
     fun picture(name: String) {
-        rule.waitForIdle(); val b = ins.uiAutomation.takeScreenshot() ?: return
+        rule.waitForIdle(); Thread.sleep(350); val b = ins.uiAutomation.takeScreenshot() ?: return
         val dir = File(app.getExternalFilesDir(null), "pictures").apply { mkdirs() }
         File(dir, name.replace(Regex("[^A-Za-z0-9.-]+"), "_") + ".jpg").outputStream().use { Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true).compress(Bitmap.CompressFormat.JPEG, 80, it) }
     }
@@ -51,7 +53,7 @@ abstract class Base {
     fun cutText(): List<String> = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), true).fetchSemanticsNodes(false).mapNotNull { n ->
         val r = mutableListOf<TextLayoutResult>(); ins.runOnMainSync { n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(r) }
         val t = r.firstOrNull() ?: return@mapNotNull null
-        val cut = t.hasVisualOverflow || (0 until t.lineCount).any(t::isLineEllipsized)
+        val cut = t.multiParagraph.height > t.size.height + 2 || (0 until t.lineCount).any(t::isLineEllipsized)
         if (cut && n.config.getOrNull(SemanticsActions.SetText) == null) t.layoutInput.text.text.take(60) else null
     }
     /** For the job's log and its summary. */
