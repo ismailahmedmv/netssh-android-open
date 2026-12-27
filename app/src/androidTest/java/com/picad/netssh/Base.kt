@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -32,6 +33,9 @@ abstract class Base {
     fun shell(c: String): String = ParcelFileDescriptor.AutoCloseInputStream(ins.uiAutomation.executeShellCommand(c)).use { String(it.readBytes()) }
     fun empty() = ins.runOnMainSync { Sessions.open.toList().forEach(Sessions::close); Sessions.active.value = null; Vault.update { Snapshot() } }
     fun open() { scenario?.close(); scenario = ActivityScenario.launch(MainActivity::class.java); rule.waitForIdle() }
+
+    /** As when the user goes to another app and comes back. */
+    fun leaveAndReturn(away: () -> Unit = {}) { scenario!!.moveToState(Lifecycle.State.CREATED); away(); scenario!!.moveToState(Lifecycle.State.RESUMED) }
 
     /** A thing to tap with this text or description. */
     fun tappable(s: String, part: Boolean = false) = rule.onAllNodes((hasText(s, part) or hasContentDescription(s, part)) and hasClickAction()).onFirst()

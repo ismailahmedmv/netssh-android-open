@@ -28,7 +28,8 @@ fun newId() = UUID.randomUUID().toString()
     fun filled(values: Map<String, String> = emptyMap()) = values.entries.fold(script.replace("\r\n", "\n")) { s, (k, v) -> s.replace("{{$k}}", v) } + "\n"
 }
 @Serializable data class KnownHost(val host: String, val type: String, val fingerprint: String, val added: Long = System.currentTimeMillis())
-@Serializable data class PortForward(val id: String = newId(), val label: String, val hostId: String, val localPort: Int, val remoteHost: String, val remotePort: Int, val enabled: Boolean = true)
+/** [kind]: "local", "remote" or "dynamic". [localPort] is the port that opens: on this phone, or for "remote" on the server. A "dynamic" rule has no destination. */
+@Serializable data class PortForward(val id: String = newId(), val label: String, val hostId: String, val localPort: Int, val remoteHost: String, val remotePort: Int, val enabled: Boolean = true, val kind: String = "local")
 @Serializable data class Settings(
     val theme: String = "Default", val fontSize: Int = 13, val biometricLock: Boolean = false,
     val blockScreenshots: Boolean = false,   // this device only, never synced

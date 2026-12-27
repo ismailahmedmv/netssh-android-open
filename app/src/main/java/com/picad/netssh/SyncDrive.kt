@@ -174,7 +174,12 @@ object SyncCenter {
      * stored but can't be decrypted are always put back. Without this, sync would delete the lost items everywhere.
      */
     private fun restore(k: ByteArray) {
-        val ledger = engine().ledger(k).takeIf { it.isNotEmpty() } ?: return
+        val ledger = engine().ledger(k)
+        if (!prefs.getBoolean("all-forwards", false)) {   // once
+            GuardedAdapter.apply(AndroidVaultAdapter.hiddenForwards(ledger, AndroidVaultAdapter.snapshot().second))
+            prefs.edit().putBoolean("all-forwards", true).apply()
+        }
+        if (ledger.isEmpty()) return
         if (prefs.getBoolean("recover-vault", false)) {
             val lost = SyncMerge.lost(ledger, AndroidVaultAdapter.snapshot().second, AndroidVaultAdapter::understands)
             GuardedAdapter.apply(lost)
