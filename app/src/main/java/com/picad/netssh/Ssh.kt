@@ -16,7 +16,6 @@ import net.schmizz.sshj.connection.channel.OpenFailException
 import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
 import net.schmizz.sshj.connection.channel.direct.Parameters
 import net.schmizz.sshj.connection.channel.direct.Session
-import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -260,8 +259,6 @@ class SshSession(val host: Host) : TerminalSessionClient {
 
     fun send(b: ByteArray) { term.write(b, 0, b.size) }
     fun send(s: String) = send(s.toByteArray())
-
-    fun openSftp(): SFTPClient = client?.newSFTPClient() ?: throw Exception("Not connected")
 
     fun disconnect() {
         closed = true
