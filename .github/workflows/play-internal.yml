@@ -9,7 +9,7 @@ run-name: ${{ inputs.upload && 'Google Play upload' || 'Google Play try-out, no 
 # - No Google key is stored. Google trusts a short-lived token from this repository, this environment and the main branch
 #   (Workload Identity Federation), and the service account can release only to testing tracks.
 # - The app and its libraries are built in the first job, which has no key. The second job runs only scripts/play-internal.py.
-# - It uploads only what has passed the tests and scans, and the same code only once.
+# - It uploads only what has passed the tests and scans, and nothing that an earlier run gave to the testers already.
 # - The release script starts it with all three inputs. Started by hand, it is a try-out unless Upload is switched on.
 on:
   workflow_dispatch:
