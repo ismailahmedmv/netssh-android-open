@@ -33,8 +33,12 @@ jobs:
         run: python3 scripts/get-terminal-jar.py
       - name: Tests and debug build
         run: ./gradlew --console=plain testDebugUnitTest assembleDebug
-      - name: Shrink the release version
-        run: ./gradlew --console=plain :app:minifyReleaseWithR8
+      - name: Build the release version, unsigned
+        run: |
+          NETSSH_VERSION_CODE=10 ./gradlew --console=plain :app:bundleRelease
+          unzip -l app/build/outputs/bundle/release/app-release.aab > bundle.log
+          grep -q base/manifest/AndroidManifest.xml bundle.log
+          if grep -qE 'META-INF/[^/]+\.(RSA|EC|DSA)$' bundle.log; then echo "::error::The bundle is signed"; exit 1; fi
       - name: Android Lint
         run: scripts/lint.sh
       - name: Keep the reports if it failed
