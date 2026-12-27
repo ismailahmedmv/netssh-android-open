@@ -37,20 +37,24 @@ fun main() {
 }
 
 @Composable fun AppWindow(app: App, quit: () -> Unit) {
-    val state = rememberWindowState(width = 1280.dp, height = 800.dp, position = WindowPosition(Alignment.Center))
+    val room = remember { screenRoom() }
+    val state = rememberWindowState(width = minOf(1280, room.width).dp, height = minOf(800, room.height).dp, position = WindowPosition(Alignment.Center))
     val icon = remember { App::class.java.getResourceAsStream("/icon.png")?.use { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) } }
     fun close() { if (app.tabs.any(app::busy)) app.quitting = true else quit() }
     Window(::close, state, title = "NET SSH", icon = icon, undecorated = true, onPreviewKeyEvent = { e ->
         e.type == KeyEventType.KeyDown && app.overlays.value == 0 && app.key(e.key.nativeKeyCode, e.isCtrlPressed && !e.isAltPressed, e.isShiftPressed)
     }) {
         LaunchedEffect(Unit) {
-            window.minimumSize = Dimension(940, 600)
+            window.minimumSize = Dimension(minOf(940, room.width), minOf(600, room.height))
             window.addWindowListener(object : WindowAdapter() { override fun windowActivated(e: WindowEvent) = SyncCenter.kick() })
         }
         Shell(app, WindowButtons(maximized = state.placement == WindowPlacement.Maximized, minimize = { state.isMinimized = true },
             maximize = { state.placement = if (state.placement == WindowPlacement.Maximized) WindowPlacement.Floating else { fitToScreen(window); WindowPlacement.Maximized } }, close = ::close), quit)
     }
 }
+
+/** The screen without the taskbar. A small laptop with a display scale of 150% has less room than the window wants. */
+private fun screenRoom(): java.awt.Rectangle = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
 
 /** A window without a system frame would cover the taskbar when maximized. */
 private fun fitToScreen(w: java.awt.Frame) {

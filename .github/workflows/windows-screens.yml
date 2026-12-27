@@ -1,0 +1,53 @@
+name: Windows screens
+
+# Runs all tests of the Windows app on Windows and keeps a picture of every page and dialog, in the smallest window and in a big one.
+# GitHub's standard Windows machine, free for public repositories. Nothing is packaged or uploaded to a store, and no secrets are used.
+# The pictures show made-up hosts only.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-uliaw1]
+    paths: [desktop/**, .github/workflows/windows-screens.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screens:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            desktop/**/*.gradle.kts
+            desktop/gradle/wrapper/gradle-wrapper.properties
+      - name: Test and take the pictures
+        env:
+          NETSSH_SHOTS: ${{ github.workspace }}\desktop\build\pictures
+        run: ./gradlew.bat --console=plain :core:test :terminal:test :app:test --continue
+      - name: Keep the pictures and reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-pictures
+          path: |
+            desktop/build/pictures/
+            desktop/*/build/test-results/test/*.xml
+          if-no-files-found: ignore
+          retention-days: 14

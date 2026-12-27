@@ -110,7 +110,7 @@ class WindowButtons(val maximized: Boolean, val minimize: () -> Unit, val maximi
 
 // ---- Dialogs
 
-@Composable private fun Dialogs(app: App, quit: () -> Unit) {
+@Composable internal fun Dialogs(app: App, quit: () -> Unit) {
     app.editing?.let { key(it) { HostEditor(app, it) { app.editing = null } } }
     app.installing?.let { (h, k) -> InstallKeyDialog(app, h, k) { app.installing = null } }
     app.closing?.let { t ->

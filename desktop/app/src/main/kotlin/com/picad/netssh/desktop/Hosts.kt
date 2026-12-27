@@ -91,7 +91,7 @@ internal val Snapshot.groupNames get() = (hosts.map { it.group } + groups.values
     }
 
     PageTitle("Hosts") {
-        Field(query, { query = it }, null, Modifier.width(300.dp), "Search hosts (Ctrl+F)", focus = search, icon = Icon.SEARCH, height = 36.dp) { if (on != null) list.requestFocus() }
+        Field(query, { query = it }, null, Modifier.width(270.dp), "Search hosts (Ctrl+F)", focus = search, icon = Icon.SEARCH, height = 36.dp) { if (on != null) list.requestFocus() }
         Btn("Quick Connect") { quick = true }
         Btn("New Host", kind = Kind.PRIMARY, icon = Icon.PLUS) { app.editing = Host(group = group ?: "") }
     }
