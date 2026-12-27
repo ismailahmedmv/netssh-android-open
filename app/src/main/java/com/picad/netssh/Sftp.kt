@@ -43,11 +43,12 @@ import java.io.File
     fun load(p: String) = io({ c -> val full = c.canonical(p); full to c.list(full) }) { (full, list) -> path = full; items = list }
     /** Changes something in the folder that is open, then shows the folder again. */
     fun change(block: (SftpFiles) -> Unit) { val dir = path; io({ block(it); it.list(dir) }) { if (path == dir) items = it } }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { downloads(ctx).deleteRecursively() } }   // earlier downloads have been shared by now
+    LaunchedEffect(s.connections.intValue) {   // again after a reconnect
         running++
-        try { sftp = withContext(Dispatchers.IO) { downloads(ctx).deleteRecursively(); SftpFiles.open(s) } }   // earlier downloads have been shared by now
-        catch (e: CancellationException) { throw e } catch (e: Exception) { error = friendlySshError(e) } finally { running-- }
-        load(".")
+        try { sftp?.let { old -> withContext(Dispatchers.IO) { old.close() } }; sftp = withContext(Dispatchers.IO) { SftpFiles.open(s) }; error = null }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { error = friendlySshError(e); return@LaunchedEffect } finally { running-- }
+        load(path.ifEmpty { "." })
     }
     DisposableEffect(Unit) { onDispose { val c = sftp; Thread { c?.close() }.start() } }
     fun close() { onClose() }

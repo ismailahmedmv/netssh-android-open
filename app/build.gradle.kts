@@ -13,7 +13,7 @@ android {
         applicationId = "com.picad.netssh"
         minSdk = 26
         targetSdk = 36
-        // Google Play takes each number once. Test uploads (.github/workflows/play-internal.yml) set their own, higher one.
+        // Google Play takes each number once. Test uploads from the public repo (play-internal.yml) set their own, higher one.
         versionCode = System.getenv("NETSSH_VERSION_CODE")?.toInt() ?: 2
         versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

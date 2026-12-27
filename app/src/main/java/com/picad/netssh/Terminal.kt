@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -20,6 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,8 +78,11 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
     val shown by rememberUpdatedState(s)   // the view stays when another session is chosen
     val client = remember { NetViewClient({ viewRef }, ctrl, alt) { shown.checkResize() } }
     DisposableEffect(Unit) { onDispose { viewRef?.let { v -> (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0) } } }
-    when (sheet) { "snip" -> { SnippetsScreen(s) { sheet = "" }; return }; "sftp" -> { SftpScreen(s) { sheet = "" }; return } }
+    var editing by remember { mutableStateOf<Host?>(null) }
+    editing?.let { h -> HostEditor(h, { s.reconnect() }) { editing = null }; return }
+    when (sheet) { "snip" -> { SnippetsScreen(s) { sheet = "" }; return }; "sftp" -> { SftpScreen(s) { sheet = "" }; return }; "ai" -> { AIToolsScreen(s.host) { sheet = "" }; return } }
 
+    LaunchedEffect(s.end.value) { if (s.end.value != null) viewRef?.let { v -> (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0) } }   // room for the card
     // The icons in the phone's status bar must fit the terminal here, not the rest of the app.
     DisposableEffect(theme.light) { Look.terminalLight.value = theme.light; onDispose { Look.terminalLight.value = null } }
 
@@ -80,7 +90,8 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
     fun arrow(c: Char) = key(if (s.term.emulator.isCursorKeysApplicationMode) "\u001bO$c" else "\u001b[$c")
 
     Column(Modifier.fillMaxSize().background(Color(theme.bg)).systemBarsPadding().imePadding()) {
-        AndroidView(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp), factory = { ctx ->
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        AndroidView(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp), factory = { ctx ->
             TerminalView(ctx, null).apply {
                 setTerminalViewClient(client)
                 client.fontPx = (settings.fontSize * resources.displayMetrics.scaledDensity).toInt()
@@ -93,6 +104,8 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
             }
         }, update = { v -> if (v.mTermSession != s.term) { s.applyTheme(); v.attachSession(s.term); v.onScreenUpdated(); s.checkResize() } },
             onRelease = { viewRef = null; Sessions.viewRefresh = null })
+        s.end.value?.let { e -> SessionEndCard(e, Modifier.align(Alignment.BottomCenter), { s.reconnect() }, s.saved?.let { h -> { editing = h } }) { Sessions.close(s) } }
+        }
 
         Column(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 8.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -108,6 +121,7 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
                     DropdownMenu(plusMenu, { plusMenu = false }) {
                         DropdownMenuItem({ Text("Snippets") }, { plusMenu = false; sheet = "snip" }, leadingIcon = { Icon(Icons.Default.DataObject, null) })
                         DropdownMenuItem({ Text("SFTP Files") }, { plusMenu = false; sheet = "sftp" }, enabled = s.connected.value, leadingIcon = { Icon(Icons.Default.Folder, null) })
+                        DropdownMenuItem({ Text("Install AI tools") }, { plusMenu = false; sheet = "ai" }, enabled = s.connected.value, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) })
                         DropdownMenuItem({ Text("Paste") }, { plusMenu = false; Clip.paste()?.let { s.term.emulator.paste(it) } }, leadingIcon = { Icon(Icons.Default.ContentPaste, null) })
                         DropdownMenuItem({ Text("Duplicate session") }, { plusMenu = false; Sessions.connect(s.host) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
                     } }
@@ -134,6 +148,21 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
         }
     }
 }
+
+/** Over the terminal when it isn't connected: why, and what can be done about it. [edit] is null when the host was deleted. */
+@Composable fun SessionEndCard(e: SessionEnd, modifier: Modifier, reconnect: () -> Unit, edit: (() -> Unit)?, close: () -> Unit) =
+    Column(modifier.padding(16.dp).widthIn(max = 480.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).pointerInput(Unit) {}   // a tap here isn't for the terminal
+        .verticalScroll(rememberScrollState()).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(e.kind.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+        Text(e.message, color = Ink, fontSize = 15.sp)
+        CardButton(e.kind.again, Accent, OnAccent, Modifier.fillMaxWidth(), reconnect)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (edit != null) CardButton("Edit host", Chip, Ink, Modifier.weight(1f), edit)
+            CardButton("Close", Chip, Ink, Modifier.weight(1f), close)
+        }
+    }
+@Composable private fun CardButton(label: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) =
+    Button(onClick, modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg)) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
 
 @Composable fun ChipButton(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) =
     Box(Modifier.size(44.dp, 40.dp).clip(RoundedCornerShape(10.dp)).background(Chip).clickable(onClick = onClick), contentAlignment = Alignment.Center) {

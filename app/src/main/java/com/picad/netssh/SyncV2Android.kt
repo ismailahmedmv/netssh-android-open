@@ -15,9 +15,14 @@ import java.util.concurrent.CountDownLatch
 object AndroidVaultAdapter : VaultAdapter {
     private val kinds = setOf("host", "group", "key", "identity", "snippet", "forward", "known", "settings")
 
-    /** Android can't show remote/dynamic forwards: those records are kept and passed on. */
-    override fun understands(r: Rec): Boolean = r.kind in kinds &&
-        (r.kind != "forward" || r.deleted || (r.data?.get("kind")?.jsonPrimitive?.contentOrNull ?: "local") == "local")
+    private val forwardKinds = setOf("local", "remote", "dynamic")
+
+    /** A record this version can't show, such as a new kind of forward, is kept and passed on. */
+    override fun understands(r: Rec): Boolean = r.kind in kinds && (r.kind != "forward" || r.deleted || (r.data?.s("kind") ?: "local") in forwardKinds)
+
+    /** Earlier test versions of 1.1 kept remote and dynamic forwards in the ledger without showing them. These are the ones to put in the
+     *  vault before the first merge, or it would take them for deleted and delete them on every device. */
+    internal fun hiddenForwards(ledger: List<Rec>, present: Set<String>) = SyncMerge.lost(ledger, present, ::understands).filter { it.kind == "forward" && (it.data?.s("kind") ?: "local") != "local" }
 
     private fun JsonObjectBuilder.str(k: String, v: String?) { put(k, v?.let(::JsonPrimitive) ?: JsonNull) }
     private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
@@ -53,7 +58,7 @@ object AndroidVaultAdapter : VaultAdapter {
         s.snippets.forEach { n -> out["snippet/${id(n.id)}"] = buildJsonObject { put("name", n.name); put("script", n.script) } }
         s.forwards.forEach { f ->
             out["forward/${id(f.id)}"] = buildJsonObject {
-                put("label", f.label); put("kind", "local"); str("hostId", id(f.hostId)); put("localPort", f.localPort)
+                put("label", f.label); put("kind", f.kind); str("hostId", id(f.hostId)); put("localPort", f.localPort)
                 put("destination", f.remoteHost); put("destinationPort", f.remotePort); put("enabled", f.enabled)
             }
         }
@@ -109,7 +114,7 @@ object AndroidVaultAdapter : VaultAdapter {
                         "identity" -> s.copy(identities = s.identities.upsert({ it.id }, if (live(r)) Identity(r.id, d!!.s("label") ?: "", d.s("username") ?: "", d.s("keyId")) else null))
                         "snippet" -> s.copy(snippets = s.snippets.upsert({ it.id }, if (live(r)) Snippet(r.id, d!!.s("name") ?: "", d.s("script") ?: "") else null))
                         "forward" -> s.copy(forwards = s.forwards.upsert({ it.id }, if (live(r)) PortForward(r.id, d!!.s("label") ?: "", d.s("hostId") ?: "",
-                            d.i("localPort", 8080), d.s("destination") ?: "127.0.0.1", d.i("destinationPort", 80), d.b("enabled", true)) else null))
+                            d.i("localPort", 8080), d.s("destination") ?: "127.0.0.1", d.i("destinationPort", 80), d.b("enabled", true), d.s("kind") ?: "local") else null))
                         "known" -> s.copy(knownHosts = s.knownHosts.filter { it.host.lowercase() != r.id } +
                             listOfNotNull(if (live(r)) KnownHost(d!!.s("host") ?: r.id, d.s("keyType") ?: "", d.s("fingerprint") ?: "") else null))
                         "settings" -> if (live(r)) s.copy(settings = s.settings.copy(theme = d!!.s("theme") ?: s.settings.theme, fontSize = d.i("fontSize", s.settings.fontSize),

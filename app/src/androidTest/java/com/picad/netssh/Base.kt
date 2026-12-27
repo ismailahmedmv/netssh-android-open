@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -33,6 +34,9 @@ abstract class Base {
     fun empty() = ins.runOnMainSync { Sessions.open.toList().forEach(Sessions::close); Sessions.active.value = null; Vault.update { Snapshot() } }
     fun open() { scenario?.close(); scenario = ActivityScenario.launch(MainActivity::class.java); rule.waitForIdle() }
 
+    /** As when the user goes to another app and comes back. */
+    fun leaveAndReturn(away: () -> Unit = {}) { scenario!!.moveToState(Lifecycle.State.CREATED); away(); scenario!!.moveToState(Lifecycle.State.RESUMED) }
+
     /** A thing to tap with this text or description. */
     fun tappable(s: String, part: Boolean = false) = rule.onAllNodes((hasText(s, part) or hasContentDescription(s, part)) and hasClickAction()).onFirst()
     fun tap(s: String, part: Boolean = false) { val n = tappable(s, part); runCatching { n.performScrollTo() }; n.performClick(); rule.waitForIdle() }
@@ -43,7 +47,8 @@ abstract class Base {
     fun waitFor(what: String, ms: Long = 20_000, ok: () -> Boolean) = try { rule.waitUntil(ms) { ok() } } catch (e: Throwable) { picture("failed-$what"); throw AssertionError("Timed out waiting for: $what", e) }
     /** Questions take an answer only after a moment, counted by the test's own clock and not by a sleep. */
     fun ready() { rule.mainClock.advanceTimeBy(800); rule.waitForIdle() }
-    fun back() { ins.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(400); rule.waitForIdle() }
+    /** The pause before it: a dialog that is still closing would take the Back. */
+    fun back() { rule.waitForIdle(); Thread.sleep(500); ins.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(400); rule.waitForIdle() }
 
     fun picture(name: String) {
         rule.waitForIdle(); Thread.sleep(350); val b = ins.uiAutomation.takeScreenshot() ?: return

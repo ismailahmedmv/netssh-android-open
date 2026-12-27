@@ -10,6 +10,12 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -17,9 +23,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -53,7 +66,7 @@ class MainActivity : FragmentActivity() {
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize().wallpaper(p), color = Color.Transparent) {
                     if (!unlocked) LockScreen { authenticate() } else {   // dialogs draw above everything, so none while locked
-                        Root(); HostKeyDialog(); SignInDialog(); SyncDeleteQuestion()
+                        Root(); HostKeyDialog(); PasswordDialog(); SignInDialog(); SyncDeleteQuestion()
                         LaunchedEffect(Account.link.value) { Account.link.value?.let { Account.link.value = null; Account.handleCallback(it) } }
                     }
                 }
@@ -100,6 +113,7 @@ class MainActivity : FragmentActivity() {
     override fun onStop() { super.onStop(); if (!isChangingConfigurations) stoppedAt = android.os.SystemClock.elapsedRealtime() }
     override fun onStart() {
         super.onStart()
+        if (stoppedAt != 0L) Sessions.returned()
         val away = stoppedAt != 0L && android.os.SystemClock.elapsedRealtime() - stoppedAt > 60_000
         stoppedAt = 0L
         if (!away || !Vault.s.settings.biometricLock) return
@@ -124,14 +138,42 @@ class MainActivity : FragmentActivity() {
     return ready
 }
 
+/** A key that changed never gets here: that connection is refused with a warning. */
 @Composable fun HostKeyDialog() {
     val p = Sessions.hostKeyPrompt.value ?: return
     val ready = readyToAnswer(p)
+    fun answer(ok: Boolean) { p.answer.complete(ok); Sessions.hostKeyPrompt.value = null }
     AlertDialog(onDismissRequest = {},
-        title = { Text("Unknown host") },
-        text = { Text("The authenticity of ${p.host} can't be established.\n${p.type} fingerprint:\n${p.fingerprint}", fontFamily = FontFamily.Monospace, fontSize = 13.sp) },
-        confirmButton = { TextButton({ p.answer.complete(true); Sessions.hostKeyPrompt.value = null }, enabled = ready) { Text("Trust & Save") } },
-        dismissButton = { TextButton({ p.answer.complete(false); Sessions.hostKeyPrompt.value = null }, enabled = ready) { Text("Cancel") } })
+        title = { Text("First time connecting to this server. Trust it?", fontSize = 20.sp, lineHeight = 26.sp) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(p.address, color = Ink, fontWeight = FontWeight.SemiBold)
+            Text("If you can, check that this fingerprint matches the one your server or provider shows:", modifier = Modifier.padding(vertical = 6.dp))
+            Text("${p.type}\n${p.fingerprint}", fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Chip).padding(horizontal = 12.dp, vertical = 10.dp)) } },
+        confirmButton = { TextButton({ answer(true) }, enabled = ready) { Text("Trust") } },
+        dismissButton = { TextButton({ answer(false) }, enabled = ready) { Text("Cancel") } })
+}
+
+/** Asks for a password that isn't saved. It is saved only when "Remember it" is ticked, encrypted like the others, and only after it worked. */
+@Composable fun PasswordDialog() {
+    val p = Sessions.passwordPrompt.value ?: return
+    key(p) {
+        val q = p.question; val focus = remember { FocusRequester() }
+        var pw by remember { mutableStateOf("") }; var keep by remember { mutableStateOf(q.remember) }
+        fun answer(a: PasswordAnswer?) { p.answer.complete(a); Sessions.passwordPrompt.value = null }
+        fun connect() { if (pw.isNotEmpty()) answer(PasswordAnswer(pw, keep)) }
+        AlertDialog(onDismissRequest = {},   // a tap beside it must not throw away what was typed
+            title = { Text("Password for ${q.user}@${q.address}", fontSize = 20.sp, lineHeight = 26.sp) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (q.refused) Text("The server didn't accept the password. Try again, or use an SSH key if this server takes no passwords.", color = Danger)
+                OutlinedTextField(pw, { pw = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { connect() }))
+                LaunchedEffect(Unit) { focus.requestFocus() }   // in here, because the field exists only once the dialog is drawn
+                Row(Modifier.fillMaxWidth().toggleable(keep, role = Role.Checkbox) { keep = it }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(keep, null); Spacer(Modifier.width(12.dp)); Text("Remember it on this phone", color = Ink, fontSize = 15.sp) } } },
+            confirmButton = { TextButton(::connect, enabled = pw.isNotEmpty()) { Text("Connect") } },
+            dismissButton = { TextButton({ answer(null) }) { Text("Cancel") } })
+    }
 }
 
 @Composable fun SignInDialog() {
