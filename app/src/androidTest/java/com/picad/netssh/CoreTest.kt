@@ -34,7 +34,7 @@ class CoreTest : Base() {
 
     @Test fun passwordThenKey() {
         connect(); run("echo \$((6*7))x", "42x"); picture("core connected")
-        tap("Close session"); tap("Keychain"); tap("Add key"); tap("Generate Ed25519 key"); type("Label", "test-key"); tap("OK"); tap("Add to a server", true); tap("Add key")
+        tap("Close session"); tap("Keychain"); tap("Add key"); tap("Generate Ed25519 key"); type("Label", "test-key"); tap("OK"); tap("Add to a server", true); answer("Add key")
         waitFor("the key is installed", 40_000) { shown("Key login verified") }; picture("core key installed"); tap("Done")
         assertEquals("the host uses the key now", Vault.s.keys.single().id, Vault.s.hosts.single().keyId)
         Secrets.set(host.passwordAccount, null); connect(false); run("echo key-\$((40+2))", "key-42")
@@ -91,6 +91,7 @@ class CoreTest : Base() {
         ins.runOnMainSync { Vault.update { it.copy(forwards = listOf(PortForward(label = "ssh", hostId = "h", localPort = 18080, remoteHost = "127.0.0.1", remotePort = port), PortForward(label = "dead", hostId = "h", localPort = 18081, remoteHost = "127.0.0.1", remotePort = 1))) } }
         connect(); waitFor("the rule starts") { text().contains("localhost:18080") }
         repeat(3) { runCatching { Socket("127.0.0.1", 18081).use { it.soTimeout = 5000; it.getInputStream().read() } }; Socket("127.0.0.1", 18080).use { it.soTimeout = 10_000; assertTrue(it.getInputStream().bufferedReader().readLine().startsWith("SSH-2.0")) } }
+        Socket("::1", 18080).use { it.soTimeout = 10_000; assertTrue("the other loopback address", it.getInputStream().bufferedReader().readLine().startsWith("SSH-2.0")) }
         tap("Close session"); Thread.sleep(1500); assertTrue("the port is closed with the session", runCatching { Socket("127.0.0.1", 18080).close() }.isFailure)
     }
 

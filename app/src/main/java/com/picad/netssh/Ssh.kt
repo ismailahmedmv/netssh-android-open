@@ -19,6 +19,7 @@ import net.schmizz.sshj.connection.channel.direct.Session
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.IOException
 import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -238,17 +239,23 @@ class SshSession(val host: Host) : TerminalSessionClient {
         }
     }
 
+    private fun listen(c: SSHClient, f: PortForward, address: String) {
+        val ss = ServerSocket(); forwardSockets += ss; ss.reuseAddress = true
+        try { ss.bind(InetSocketAddress(InetAddress.getByName(address), f.localPort)) } catch (e: IOException) { ss.close(); throw e }
+        // Not sshj's own listen(): that ends for good when one connection is refused, and never ends once the session is closed.
+        thread(name = "fwd-${f.localPort}") {
+            while (!ss.isClosed) {
+                val s = runCatching { ss.accept() }.getOrNull()
+                if (s == null) Thread.sleep(100) else thread(name = "fwd-${f.localPort}-conn") { Tunnel(c, s, f).run() }
+            }
+        }
+    }
+
     private fun startForwards(c: SSHClient) {
         Vault.s.forwards.filter { it.hostId == host.id && it.enabled }.forEach { f ->
             runCatching {
-                val ss = ServerSocket(); ss.reuseAddress = true; ss.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), f.localPort)); forwardSockets += ss
-                // Not sshj's own listen(): that ends for good when one connection is refused, and never ends once the session is closed.
-                thread(name = "fwd-${f.localPort}") {
-                    while (!ss.isClosed) {
-                        val s = runCatching { ss.accept() }.getOrNull()
-                        if (s == null) Thread.sleep(100) else thread(name = "fwd-${f.localPort}-conn") { Tunnel(c, s, f).run() }
-                    }
-                }
+                // Both loopback addresses: Android's own getLoopbackAddress() is only ::1, and many apps ask for 127.0.0.1.
+                listen(c, f, "127.0.0.1"); runCatching { listen(c, f, "::1") }   // some networks have no IPv6
                 say("\u001b[2mForwarding localhost:${f.localPort} → ${f.remoteHost}:${f.remotePort}\u001b[0m\r\n")
             }.onFailure { say("\u001b[91mPort ${f.localPort}: ${if (it is BindException) "already in use on this device." else friendlySshError(it)}\u001b[0m\r\n") }
         }
