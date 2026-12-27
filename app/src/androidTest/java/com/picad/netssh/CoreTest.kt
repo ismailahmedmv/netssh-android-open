@@ -133,7 +133,7 @@ class CoreTest : Base() {
             waitFor("the app notices the dead connection", 260_000) { !s.connected.value }
             report("speed", listOf("A dropped network is noticed after ${(SystemClock.uptimeMillis() - began) / 1000} s")); assertTrue(text(), text().contains("lost") || text().contains("timed out", true) || text().contains("closed", true)); picture("core dropped network")
         } finally { shell("cmd connectivity airplane-mode disable") }
-        Thread.sleep(15_000); assertTrue(shown("The server stopped answering")); tap("Reconnect"); waitFor("a new connection", 40_000) { s.connected.value }
+        Thread.sleep(15_000); assertTrue(shown("Connection lost")); tap("Reconnect"); waitFor("a new connection", 40_000) { s.connected.value }
     }
 
     @Test fun portForward() {
