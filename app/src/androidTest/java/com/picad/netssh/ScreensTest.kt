@@ -83,6 +83,6 @@ class ScreensTest : Base() {
         tap("Keychain"); tap("Add key"); tap("Generate Ed25519 key"); type("Label", "mine"); tap("OK"); assertTrue(shown("ssh-ed25519 AAAA")); tap("Copy public key"); assertEquals("mine", Vault.s.keys.single().label)
         tap("Snippets"); tap("Add snippet"); type("Name", "List"); type("Command", "ls -l"); tap("Save"); assertEquals("ls -l", Vault.s.snippets.single().script)
         tap("Port Forwarding"); tap("Add rule"); type("Label", "web"); type("Local port", "8088"); tap("Save"); assertEquals(8088, Vault.s.forwards.single().localPort)
-        tap("Delete"); ready(); tap("Delete"); assertTrue(Vault.s.forwards.isEmpty())
+        tap("Delete"); ready(); answer("Delete"); assertTrue(Vault.s.forwards.isEmpty())
     }
 }

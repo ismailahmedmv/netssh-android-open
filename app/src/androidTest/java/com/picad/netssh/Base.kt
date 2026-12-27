@@ -36,6 +36,8 @@ abstract class Base {
     /** A thing to tap with this text or description. */
     fun tappable(s: String, part: Boolean = false) = rule.onAllNodes((hasText(s, part) or hasContentDescription(s, part)) and hasClickAction()).onFirst()
     fun tap(s: String, part: Boolean = false) { val n = tappable(s, part); runCatching { n.performScrollTo() }; n.performClick(); rule.waitForIdle() }
+    /** A button of the open question, also when the screen behind it has one with the same name. */
+    fun answer(s: String) { rule.onNode(hasText(s) and hasClickAction() and hasAnyAncestor(isDialog())).performClick(); rule.waitForIdle() }
     fun type(label: String, s: String) { val n = rule.onAllNodes(hasSetTextAction() and hasText(label)).onFirst(); runCatching { n.performScrollTo() }; n.performTextReplacement(s); rule.waitForIdle() }
     fun shown(s: String) = rule.onAllNodes(hasText(s, true)).fetchSemanticsNodes(false).isNotEmpty()
     fun waitFor(what: String, ms: Long = 20_000, ok: () -> Boolean) = try { rule.waitUntil(ms) { ok() } } catch (e: Throwable) { picture("failed-$what"); throw AssertionError("Timed out waiting for: $what", e) }
