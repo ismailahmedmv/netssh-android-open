@@ -1,5 +1,5 @@
 name: Google Play, LIVE for everyone
-run-name: Google Play live, ${{ inputs.version }} (${{ inputs.build }})
+run-name: Google Play live, ${{ inputs.version }} (${{ inputs.build }}) ${{ inputs.mark }}
 
 # Puts the version that the internal testers have on Google Play for everyone. It waits for the owner's tap first.
 #
@@ -23,6 +23,9 @@ on:
         description: What's new, for everyone (up to 500 characters)
         type: string
         required: true
+      mark:
+        description: For the release script, to find this run again
+        type: string
 
 permissions: {}
 
