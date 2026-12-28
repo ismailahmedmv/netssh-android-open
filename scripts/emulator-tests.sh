@@ -34,7 +34,7 @@ case $PART in
     PASS=$(openssl rand -hex 12); [ "${GITHUB_ACTIONS:-}" ] && echo "::add-mask::$PASS"
     id sshtest > /dev/null 2>&1 || sudo useradd -m -s /bin/bash sshtest; echo "sshtest:$PASS" | sudo chpasswd
     sudo mkdir -p /run/sshd; D=$(mktemp -d); ssh-keygen -q -t ed25519 -N "" -f "$D/host"
-    printf 'Port 2222\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s/pid\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\nUsePAM no\nAllowUsers sshtest\nMaxStartups 100\nSubsystem sftp internal-sftp\n' "$D/host" "$D" > "$D/config"
+    printf 'Port 2222\nListenAddress 127.0.0.1\nListenAddress ::1\nHostKey %s\nPidFile %s/pid\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\nUsePAM no\nAllowUsers sshtest\nMaxStartups 100\nSubsystem sftp internal-sftp\n' "$D/host" "$D" > "$D/config"
     sudo chown root "$D/host"; sudo /usr/sbin/sshd -f "$D/config" -E "$D/log"
     run core -e class $PKG.CoreTest -e sshPort 2222 -e sshUser sshtest -e sshPassword "$PASS" || fail=1
     sudo tail -5 "$D/log" || true; sudo kill "$(cat "$D/pid")";;

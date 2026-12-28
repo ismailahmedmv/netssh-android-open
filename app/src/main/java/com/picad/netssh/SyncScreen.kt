@@ -36,10 +36,13 @@ import androidx.compose.ui.unit.sp
         val err = GoogleDrive.finish(ctx, res.data)
         if (err != null) c.status.value = err else { c.status.value = "Google Drive connected."; c.googleChanged() }
     }
+    // Google can take a while to answer. Asking for access after the screen is gone would crash the app.
+    var here by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { here = false } }
     fun connect() {
         val act = ctx as? Activity ?: return
         GoogleDrive.connect(act, { err -> if (err != null) c.status.value = err else { c.status.value = "Google Drive connected."; c.googleChanged() } }) { sender ->
-            launcher.launch(IntentSenderRequest.Builder(sender).build())
+            if (here) launcher.launch(IntentSenderRequest.Builder(sender).build())
         }
     }
 

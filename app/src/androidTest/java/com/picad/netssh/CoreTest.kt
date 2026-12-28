@@ -16,20 +16,23 @@ import java.net.Socket
 class CoreTest : Base() {
     private val args = InstrumentationRegistry.getArguments()
     private val port = args.getString("sshPort")?.toInt() ?: 0; private val user = args.getString("sshUser").orEmpty(); private val pw = args.getString("sshPassword").orEmpty()
+    private val address = args.getString("sshHost") ?: "10.0.2.2"
     private lateinit var host: Host
 
     @Before fun server() {
         assumeTrue("needs the test server", port > 0)
-        host = Host(id = "h", label = "Test", hostname = "10.0.2.2", port = port, username = user)
+        host = Host(id = "h", label = "Test", hostname = address, port = port, username = user)
         ins.runOnMainSync { Secrets.set(host.passwordAccount, pw); Vault.update { Snapshot(hosts = listOf(host)) } }
     }
     private val s get() = Sessions.active.value!!
     private fun text() = Sessions.active.value?.term?.emulator?.screen?.transcriptText.orEmpty()
     private fun connect(trust: Boolean = true) {
         open(); tap("Test", true)
-        if (trust) { waitFor("the question about the host key") { shown("can't be established") }; ready(); tap("Trust & Save") }
+        if (trust) trust()
         waitFor("the connection") { s.connected.value }
     }
+    private fun trust() { waitFor("the question about the host key") { shown("First time connecting") }; ready(); answer("Trust") }
+    private fun password(s: String) { waitFor("the question about the password") { shown("Password for $user@$address") }; type("Password", s); answer("Connect") }
     private fun run(cmd: String, answer: String, ms: Long = 20_000) { ins.runOnMainSync { s.send(cmd + "\n") }; waitFor("answer to $cmd", ms) { text().contains(answer) } }
 
     @Test fun passwordThenKey() {
@@ -41,11 +44,57 @@ class CoreTest : Base() {
     }
 
     @Test fun refusals() {
-        open(); tap("Test", true); waitFor("the question") { shown("can't be established") }; ready(); tap("Cancel")
-        waitFor("the refusal") { text().contains("was not accepted") }; assertTrue("Cancel must not look like an attack", !text().contains("CHANGED"))
-        ins.runOnMainSync { Sessions.close(s); Vault.update { it.copy(knownHosts = listOf(KnownHost("10.0.2.2:$port", "ssh-ed25519", "SHA256:wrong"))) } }
-        tap("Test", true); waitFor("the warning about a changed key") { text().contains("CHANGED") }; picture("core changed key"); ins.runOnMainSync { Sessions.close(s); Vault.update { it.copy(knownHosts = emptyList()) } }
-        Secrets.set(host.passwordAccount, "wrong"); tap("Test", true); waitFor("the question") { shown("can't be established") }; ready(); tap("Trust & Save"); waitFor("the refused password", 40_000) { text().contains("Login failed") }
+        open(); tap("Test", true); waitFor("the question") { shown("First time connecting") }; ready(); answer("Cancel")
+        waitFor("the refusal") { shown("didn't choose to trust") }; assertTrue("Cancel must not look like an attack", !text().contains("CHANGED"))
+        ins.runOnMainSync { Vault.update { it.copy(knownHosts = listOf(KnownHost("$address:$port", "ssh-ed25519", "SHA256:wrong"))) } }
+        tap("Try again"); waitFor("the warning about a changed key") { shown("CHANGED") }; picture("core changed key"); ins.runOnMainSync { Vault.update { it.copy(knownHosts = emptyList()) } }
+        Secrets.set(host.passwordAccount, "wrong"); tap("Try again"); trust(); waitFor("the refused password", 40_000) { shown("didn't accept the password") }; picture("core refused password")
+        answer("Cancel"); waitFor("the card again") { shown("Couldn't connect") }; tap("Close"); assertEquals(null, Sessions.active.value); assertTrue(Sessions.open.isEmpty())
+    }
+
+    /** No password is saved: it is asked for, kept in memory while the terminal is open, and saved only with "Remember it". */
+    @Test fun asksForThePassword() {
+        Secrets.set(host.passwordAccount, null); open(); tap("Test", true); trust(); password("wrong"); waitFor("the refused password", 40_000) { shown("didn't accept the password") }
+        password(pw); waitFor("the connection") { s.connected.value }; assertEquals("not saved without a tick", null, Secrets.get(host.passwordAccount))
+        ins.runOnMainSync { s.send("echo first-\$((1+1)); exit\n") }; waitFor("the end") { shown("Session ended") }; picture("core session ended")
+        tap("Reconnect"); waitFor("a connection without a question") { s.connected.value }; assertTrue("the old text stays", text().contains("first-2")); run("echo second-\$((2+1))", "second-3")
+        tap("Close session"); tap("Test", true); password("wrong"); waitFor("the refused password", 40_000) { shown("didn't accept the password") }
+        tap("Remember it on this phone"); password(pw); waitFor("the connection") { s.connected.value }; waitFor("the password is saved") { Secrets.get(host.passwordAccount) == pw }
+        tap("Close session"); tap("Test", true); waitFor("a connection without a question") { s.connected.value }
+    }
+
+    /** The question is taken back when the terminal is closed, and the next one still comes. */
+    @Test fun closedWhileAsking() {
+        Secrets.set(host.passwordAccount, null); open(); tap("Test", true); trust(); waitFor("the question") { shown("Password for") }
+        ins.runOnMainSync { Sessions.close(s) }; waitFor("the question is gone") { !shown("Password for") }
+        tap("Test", true); waitFor("the next question") { shown("Password for") }; answer("Cancel"); waitFor("back to the list") { Sessions.active.value == null && Sessions.open.isEmpty() }
+    }
+
+    /** The shell kills its own connection: first with the app on screen, then while the user is in another app, then the server only stops answering. */
+    @Test fun lostConnections() {
+        connect(); run("echo one-\$((0+1))", "one-1"); ins.runOnMainSync { s.send("printf '\\033[?1049h\\033[?25l'\n") }; waitFor("a full-screen program") { s.term.emulator.isAlternateBufferActive }
+        ins.runOnMainSync { s.send("kill -9 \$PPID\n") }
+        waitFor("the card") { shown("Connection lost") }; assertTrue(shown("closed after less than a minute")); picture("core connection lost")
+        tap("Reconnect"); waitFor("the connection") { s.connected.value }; assertTrue("back on the normal screen", !s.term.emulator.isAlternateBufferActive); run("echo two-\$((1+1))", "two-2"); assertTrue(text().contains("one-1"))
+        ins.runOnMainSync { s.send("(sleep 1; kill -9 \$PPID) &\n") }; val before = s.connections.intValue
+        leaveAndReturn { waitFor("it is lost") { !s.connected.value } }; waitFor("it connects again on its own", 30_000) { s.connected.value && s.connections.intValue == before + 1 }; run("echo three-\$((2+1))", "three-3")
+        ins.runOnMainSync { s.send("(sleep 1; kill -STOP \$PPID) &\n") }
+        leaveAndReturn { Thread.sleep(2500) }; waitFor("it notices the silence and connects again", 40_000) { s.connections.intValue == before + 2 && s.connected.value }; run("echo four-\$((3+1))", "four-4")
+        val same = s.connections.intValue; leaveAndReturn(); Thread.sleep(1500); assertEquals("a connection that works is left alone", same, s.connections.intValue); assertTrue(s.connected.value)
+    }
+
+    @Test fun connectByAddress() {
+        ins.runOnMainSync { Vault.update { Snapshot() } }; open(); tap("Connections"); type("user@address", "ssh $user@$address -p $port"); tap("Connect"); trust()
+        password("wrong"); waitFor("the refused password", 40_000) { shown("didn't accept the password") }; assertTrue("not saved before it works", Vault.s.hosts.isEmpty())
+        tap("Remember it on this phone"); password(pw); waitFor("the connection") { s.connected.value }
+        val h = Vault.s.hosts.single(); assertEquals(listOf(address, port, user), listOf(h.hostname, h.port, h.username)); waitFor("the password is saved") { Secrets.get(h.passwordAccount) == pw }; assertTrue(h.lastConnected != null)
+        tap("Hide terminal"); assertTrue(shown("Active")); picture("core connections"); tap("Close session"); assertTrue(shown("Recent"))
+        type("user@address", "$address:$port"); tap("Connect"); waitFor("the saved host is used") { s.connected.value && s.host.id == h.id }; assertEquals(1, Vault.s.hosts.size)
+    }
+
+    @Test fun checksForAITools() {
+        connect(); tap("Add"); tap("Install AI tools"); waitFor("the server check", 40_000) { shown("RAM") }; picture("core AI tools"); assertTrue(shown("Choose tools to install"))
+        assertTrue(shown("Claude Code")); tap("Back"); run("echo still-\$((4+1))", "still-5")
     }
 
     /** Longest time the main thread was busy while [block] ran. A tap waits that long. */
@@ -84,7 +133,7 @@ class CoreTest : Base() {
             waitFor("the app notices the dead connection", 260_000) { !s.connected.value }
             report("speed", listOf("A dropped network is noticed after ${(SystemClock.uptimeMillis() - began) / 1000} s")); assertTrue(text(), text().contains("lost") || text().contains("timed out", true) || text().contains("closed", true)); picture("core dropped network")
         } finally { shell("cmd connectivity airplane-mode disable") }
-        Thread.sleep(15_000); ins.runOnMainSync { Sessions.close(s) }; tap("Test", true); waitFor("a new connection", 40_000) { s.connected.value }
+        Thread.sleep(15_000); assertTrue(shown("Connection lost")); tap("Reconnect"); waitFor("a new connection", 40_000) { s.connected.value }
     }
 
     @Test fun portForward() {
@@ -93,6 +142,17 @@ class CoreTest : Base() {
         repeat(3) { runCatching { Socket("127.0.0.1", 18081).use { it.soTimeout = 5000; it.getInputStream().read() } }; Socket("127.0.0.1", 18080).use { it.soTimeout = 10_000; assertTrue(it.getInputStream().bufferedReader().readLine().startsWith("SSH-2.0")) } }
         Socket("::1", 18080).use { it.soTimeout = 10_000; assertTrue("the other loopback address", it.getInputStream().bufferedReader().readLine().startsWith("SSH-2.0")) }
         tap("Close session"); Thread.sleep(1500); assertTrue("the port is closed with the session", runCatching { Socket("127.0.0.1", 18080).close() }.isFailure)
+    }
+
+    @Test fun remoteAndDynamicForwards() {
+        val web = java.net.ServerSocket(0); val there = 20_000 + (port % 1000); kotlin.concurrent.thread(isDaemon = true) { while (true) { val c = runCatching { web.accept() }.getOrNull() ?: break; c.use { it.getOutputStream().write("from the phone\n".toByteArray()) } } }
+        ins.runOnMainSync { Vault.update { it.copy(forwards = listOf(PortForward(label = "back", hostId = "h", localPort = there, remoteHost = "127.0.0.1", remotePort = web.localPort, kind = "remote"),
+            PortForward(label = "taken", hostId = "h", localPort = port, remoteHost = "127.0.0.1", remotePort = 1, kind = "remote"), PortForward(label = "proxy", hostId = "h", localPort = 18090, remoteHost = "", remotePort = 0, kind = "dynamic"))) } }
+        connect(); waitFor("the rules start") { text().contains("Test:$there") && text().contains("refused to open port $port") && text().contains("SOCKS5 proxy on localhost:18090") }
+        run("for i in 1 2 3; do cat < /dev/tcp/127.0.0.1/$there; done; echo got-\$((3+2))", "got-5"); assertEquals(3, Regex("from the phone").findAll(text()).count())
+        repeat(3) { Socket(java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", 18090))).use { it.soTimeout = 10_000; it.connect(java.net.InetSocketAddress.createUnresolved("localhost", port)); assertTrue(it.getInputStream().bufferedReader().readLine().startsWith("SSH-2.0")) } }
+        assertTrue("a port that is closed there", runCatching { Socket(java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", 18090))).use { it.connect(java.net.InetSocketAddress.createUnresolved("localhost", 1)) } }.isFailure)
+        tap("Close session"); Thread.sleep(1500); assertTrue("the port is closed with the session", runCatching { Socket("127.0.0.1", 18090).close() }.isFailure); web.close()
     }
 
     @Test fun files() {

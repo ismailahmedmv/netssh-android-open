@@ -1,6 +1,8 @@
 package com.picad.netssh
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -8,13 +10,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,12 +30,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
@@ -48,7 +65,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
         }
         return
     }
-    TopAppBar(title = { Text(title, fontWeight = FontWeight.SemiBold) }, actions = actions,
+    TopAppBar(title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }, actions = actions,   // a second line would be cut in half
         navigationIcon = { if (onBack != null) IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy, titleContentColor = Ink, actionIconContentColor = Ink, navigationIconContentColor = Ink))
 }
@@ -77,7 +94,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
         lead(); Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         trailing()
     }
@@ -94,17 +111,31 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
 @Composable fun HostsScreen() {
     val v = Vault.state.value
     var editing by remember { mutableStateOf<Host?>(null) }
+    var group by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<Host?>(null) }
+    var adding by remember { mutableStateOf(false) }; var imported by remember { mutableStateOf<ImportResult?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current; val scope = rememberCoroutineScope()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) scope.launch {
+        val text = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(uri)?.use { readText(it) } }.getOrNull() }
+        Vault.update { v -> importHosts(text, v.hosts).let { imported = it; v.copy(hosts = v.hosts + it.new) } }
+    } }
+    imported?.let { r -> AlertDialog({ imported = null }, title = { Text(r.title) }, text = r.message?.let { { Text(it) } }, confirmButton = { TextButton({ imported = null }) { Text("OK") } }) }
+    var toolsFor by remember { mutableStateOf<Host?>(null) }
     editing?.let { HostEditor(it) { editing = null }; return }
-    var group by remember { mutableStateOf<String?>(null) }
+    toolsFor?.let { AIToolsScreen(it) { toolsFor = null }; return }
     var installFor by remember { mutableStateOf<Host?>(null) }
     installFor?.let { InstallKeyDialog(null, it) { installFor = null } }
     var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
     DeleteDialog(ask) { ask = null }
     group?.let { BackHandler { group = null } }
     Scaffold(containerColor = Navy, topBar = { if (group != null) TopTitle(group!!.ifBlank { "Hosts" }, { group = null }) else TopTitle("Hosts") },
-        floatingActionButton = { FloatingActionButton({ editing = Host(group = group ?: "") }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add host") } }) { pad ->
+        floatingActionButton = { Box {
+            FloatingActionButton({ if (group == null) adding = true else editing = Host(group = group!!) }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add") }
+            DropdownMenu(adding, { adding = false }) {
+                DropdownMenuItem({ Text("New host") }, { adding = false; editing = Host() }, leadingIcon = { Icon(Icons.Default.Dns, null) })
+                DropdownMenuItem({ Text("Import hosts from a file") }, { adding = false; pick.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Default.FileOpen, null) })
+            } } }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { SearchField(query, "Search hosts") { query = it } }
             val all = v.hosts.filter { query.isBlank() || it.title.contains(query, true) || it.hostname.contains(query, true) || it.username.contains(query, true) }
@@ -124,7 +155,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
                         row.forEach { (g, l) ->
                             Row(Modifier.weight(1f).padding(4.dp).clip(RoundedCornerShape(Radius)).card().clickable { group = g }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconTile(Icons.Default.Folder, Color(0xFF3D7BF7)); Spacer(Modifier.width(10.dp))
-                                Column { Text(g, color = Ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis); Text("${l.size} host${if (l.size == 1) "" else "s"}", color = Muted, fontSize = 12.sp) }
+                                Column { Text(g, color = Ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${l.size} host${if (l.size == 1) "" else "s"}", color = Muted, fontSize = 12.sp) }
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -143,6 +174,7 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
                         DropdownMenuItem({ Text("Connect") }, { menuFor = null; Sessions.connect(h) }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) })
                         DropdownMenuItem({ Text("Edit") }, { menuFor = null; editing = h }, leadingIcon = { Icon(Icons.Default.Edit, null) })
                         DropdownMenuItem({ Text("Add SSH key to server") }, { menuFor = null; installFor = h }, leadingIcon = { Icon(Icons.Default.Key, null) })
+                        DropdownMenuItem({ Text("Install AI tools") }, { menuFor = null; toolsFor = h }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) })
                         DropdownMenuItem({ Text("Duplicate") }, { menuFor = null; val c = h.copy(id = newId(), label = h.title + " copy")
                             Secrets.get(h.passwordAccount)?.let { Secrets.set(c.passwordAccount, it) }   // the password is stored per host id, so copy it too
                             Vault.upsertHost(c) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
@@ -153,6 +185,13 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
             item { Spacer(Modifier.height(90.dp)) }
         }
     }
+}
+
+/** Null when it is too large to be a list of hosts, or isn't text. */
+private fun readText(from: java.io.InputStream): String? {
+    val b = ByteArray(1_000_001); var n = 0
+    while (n < b.size) { val k = from.read(b, n, b.size - n); if (k < 0) break; n += k }
+    return if (n == b.size || (0 until n).any { b[it] == 0.toByte() }) null else String(b, 0, n).removePrefix("\uFEFF")
 }
 
 // ---------------- Install key on server ----------------
@@ -228,27 +267,45 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
 // ---------------- Connections ----------------
 @Composable fun ConnectionsScreen() {
     val v = Vault.state.value
+    var editing by remember { mutableStateOf<Host?>(null) }
+    editing?.let { h -> HostEditor(h, { Sessions.connect(it) }) { editing = null }; return }
     Scaffold(containerColor = Navy, topBar = { CompositionLocalProvider(LocalVaultNav provides {}) { TopTitle("Connections") } }) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize()) {
-            if (Sessions.open.isEmpty()) item {
-                Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)).background(CardBg), contentAlignment = Alignment.Center) { Text(">_", color = Accent, fontSize = 28.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
-                    Spacer(Modifier.height(16.dp)); Text("No active connections", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Connect to a host from your vault", color = Muted)
-                }
-            } else item { Section("Active") }
+        LazyColumn(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()) {
+            item { ConnectBox { editing = it } }
+            if (Sessions.open.isNotEmpty()) item { Section("Active") }
             items(Sessions.open, key = { it.id }) { s ->
-                Row2(s.title.value, s.status.value, { Box { Avatar(s.host.title, if (s.connected.value) tileColor(s.host.title) else Color(0xFF4A5068))
+                Row2(s.title.value, s.status, { Box { Avatar(s.host.title, if (s.connected.value) tileColor(s.host.title) else Color(0xFF4A5068))
                         Box(Modifier.align(Alignment.BottomEnd).size(12.dp).clip(CircleShape).background(Navy).padding(2.dp).clip(CircleShape).background(if (s.connected.value) Accent else Color(0xFFEF5B5B))) } },
                     { IconButton({ Sessions.close(s) }) { Icon(Icons.Default.Close, "Close session", tint = Muted) } }) { Sessions.active.value = s }
             }
-            if (v.hosts.isNotEmpty()) {
-                item { Section("Quick connect") }
-                items(v.hosts.take(6), key = { "q" + it.id }) { h -> Row2(h.title, "ssh${if (h.username.isBlank()) "" else ", " + h.username}", { Avatar(h.title) },
-                    { Icon(Icons.Default.PlayArrow, "Connect", tint = Accent) }) { Sessions.connect(h) } }
-            }
+            val recent = v.hosts.filter { h -> h.lastConnected != null && Sessions.open.none { it.host.id == h.id } }.sortedByDescending { it.lastConnected }.take(6)
+            if (recent.isNotEmpty()) item { Section("Recent") }
+            items(recent, key = { "r" + it.id }) { h -> Row2(h.title, "ssh${if (h.username.isBlank()) "" else ", " + h.username}", { Avatar(h.title) },
+                { Icon(Icons.Default.PlayArrow, "Connect", tint = Accent) }) { Sessions.connect(h) } }
         }
     }
+}
+
+/** Connects to an address. A saved host is used as it is saved; a new one goes into the list once its sign-in works. [edit]: no username was typed, so ask for one. */
+@Composable private fun ConnectBox(edit: (Host) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }; var problem by remember { mutableStateOf<String?>(null) }
+    fun go() {
+        if (text.isBlank()) { problem = "Type the address of a server first."; return }
+        val a = parseAddress(text); problem = a.problem; if (a.problem != null) return
+        val saved = Vault.s.hosts.at(a); val h = saved ?: Host(hostname = a.host, port = a.port ?: 22, username = a.user)
+        text = ""
+        if (saved == null && a.user.isEmpty()) edit(h) else Sessions.connect(h, fresh = saved == null)
+    }
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextField(text, { text = it; problem = null }, placeholder = { Text("user@address", color = Muted, fontFamily = FontFamily.Monospace, fontSize = 15.sp, maxLines = 1) }, singleLine = true, isError = problem != null,
+            textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 15.sp), shape = shape, modifier = Modifier.weight(1f).card(14.dp, Color.Transparent).semantics { contentDescription = "Address" },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { go() }),
+            colors = TextFieldDefaults.colors(focusedContainerColor = CardBg, unfocusedContainerColor = CardBg, errorContainerColor = CardBg, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                errorIndicatorColor = Color.Transparent, cursorColor = Accent, focusedTextColor = Ink, unfocusedTextColor = Ink))
+        Button(::go, Modifier.fillMaxHeight(), shape = shape, contentPadding = PaddingValues(horizontal = 18.dp), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)) { Text("Connect", fontSize = 16.sp.atMost(1.3f), fontWeight = FontWeight.SemiBold, maxLines = 1) }
+    }
+    Text(problem ?: "Type an address, user@address or ssh user@address -p 2222.", color = if (problem != null) Danger else Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -261,7 +318,8 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
     }
 }
 
-@Composable fun HostEditor(initial: Host, onDone: () -> Unit) {
+/** [saved] runs after Save, before the editor closes. */
+@Composable fun HostEditor(initial: Host, saved: (Host) -> Unit = {}, onDone: () -> Unit) {
     BackHandler { onDone() }
     val v = Vault.state.value
     var label by remember { mutableStateOf(initial.label) }; var hostname by remember { mutableStateOf(initial.hostname) }
@@ -275,10 +333,10 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
         if (hn.isEmpty() || !hn.all { it.isLetterOrDigit() || it in ".-_:[]%" }) { error = "Enter a valid hostname or IP address."; return }
         if (p == null || p !in 1..65535) { error = "Port must be between 1 and 65535."; return }
         Secrets.set(initial.passwordAccount, password.ifEmpty { null })
-        Vault.upsertHost(initial.copy(label = label.trim(), hostname = hn, port = p, username = user.trim(), group = group.trim(), keyId = keyId, jumpHostId = jump, startupSnippetId = snippet))
-        onDone()
+        val h = initial.copy(label = label.trim(), hostname = hn, port = p, username = user.trim(), group = group.trim(), keyId = keyId, jumpHostId = jump, startupSnippetId = snippet)
+        Vault.upsertHost(h); saved(h); onDone()
     }
-    Scaffold(containerColor = Navy, topBar = { TopTitle(if (initial.hostname.isEmpty()) "New Host" else "Edit Host", onDone) { IconButton(::save) { Icon(Icons.Default.Check, "Save") } } }) { pad ->
+    Scaffold(containerColor = Navy, topBar = { TopTitle(if (Vault.host(initial.id) == null) "New Host" else "Edit Host", onDone) { IconButton(::save) { Icon(Icons.Default.Check, "Save") } } }) { pad ->
         Column(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(hostname, { hostname = it }, label = { Text("Hostname or IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
@@ -347,8 +405,8 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDone, title = { Text("Paste private key") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true)
-        OutlinedTextField(pem, { pem = it }, label = { Text("Private key (PEM / OpenSSH)", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }, minLines = 5, maxLines = 8, textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp))
-        OutlinedTextField(pp, { pp = it }, label = { Text("Passphrase (optional)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+        OutlinedTextField(pem, { pem = it }, label = { Text("Private key (PEM / OpenSSH)", maxLines = 1, overflow = TextOverflow.Ellipsis) }, minLines = 5, maxLines = 8, textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp))
+        OutlinedTextField(pp, { pp = it }, label = { Text("Passphrase (optional)", maxLines = 1) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
         error?.let { Text(it, color = Danger) } } },
         confirmButton = { TextButton({
             val r = runCatching { KeyGen.importKey(pem, pp, label.ifBlank { "key" }) }
@@ -462,12 +520,28 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
             Section("Networking")
             Row2("Port Forwarding", "${v.forwards.size} rule${if (v.forwards.size == 1) "" else "s"}", { Icon(Icons.Default.SwapHoriz, null, tint = Accent) }, card = false) { page = "fwd" }
             Section("About")
-            Row2("Privacy Policy", "How your data is handled", { Icon(Icons.Default.Shield, null, tint = Cyan) }, card = false) { uri.openUri("https://ismailahmedmv.github.io/netssh/privacy.html") }
-            Row2("Support", "ismailahmedmv.github.io/netssh", { Icon(Icons.Default.HelpOutline, null, tint = Cyan) }, card = false) { uri.openUri("https://ismailahmedmv.github.io/netssh/support.html") }
-            Text("NET SSH ${appVersion()} · No tracking, no AI.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+            Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(Radius)).card()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Free. No account needed. No ads.", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Your servers stay on this phone unless you turn on sync. Sync is encrypted and uses your own Google Drive.", color = Ink, fontSize = 14.sp)
+                }
+                HorizontalDivider(color = Chip)
+                AboutLink("Privacy Policy", Icons.Default.Shield) { uri.openUri("https://ismailahmedmv.github.io/netssh/privacy.html") }
+                HorizontalDivider(color = Chip)
+                AboutLink("Support", Icons.AutoMirrored.Filled.HelpOutline) { uri.openUri("https://ismailahmedmv.github.io/netssh/support.html") }
+                HorizontalDivider(color = Chip)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp)) { Text("Version", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f)); Text(appVersion(), color = Muted, fontSize = 16.sp) }
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
+
+@Composable private fun AboutLink(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, open: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open the website", role = Role.Button, onClick = open).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = Accent); Spacer(Modifier.width(14.dp)); Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = Muted, modifier = Modifier.size(18.dp))
+    }
 
 @Composable fun ChoiceRow(label: String, options: List<String>, sel: String, show: (String) -> String = { it }, pick: (String) -> Unit) =
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -502,44 +576,76 @@ class DeleteQuestion(val title: String, val text: String = "This can't be undone
 @Composable fun ForwardsScreen(onBack: (() -> Unit)?) {
     BackHandler(onBack != null) { onBack?.invoke() }
     val v = Vault.state.value
-    var add by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<PortForward?>(null) }
     var ask by remember { mutableStateOf<DeleteQuestion?>(null) }
+    editing?.let { ForwardEditor(it) { editing = null }; return }
     DeleteDialog(ask) { ask = null }
     Scaffold(containerColor = Navy, topBar = { TopTitle("Port Forwarding", onBack) },
-        floatingActionButton = { FloatingActionButton({ add = true }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add rule") } }) { pad ->
-        LazyColumn(Modifier.padding(pad)) {
-            item { Text("Local forwarding rules start automatically when you connect to the selected host.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
-            items(v.forwards, key = { it.id }) { f -> Row2(f.label.ifBlank { "Rule" }, "localhost:${f.localPort} → ${f.remoteHost}:${f.remotePort} via ${Vault.host(f.hostId)?.title ?: "?"}",
-                { IconTile(Icons.Default.SwapHoriz, Accent) },
-                { IconButton({ ask = DeleteQuestion("Delete port forward “${f.label.ifBlank { "localhost:${f.localPort}" }}”?") { Vault.update { s -> s.copy(forwards = s.forwards.filter { it.id != f.id }) } } }) { Icon(Icons.Default.Delete, "Delete", tint = Muted) } }) {} }
+        floatingActionButton = { FloatingActionButton({ editing = PortForward(label = "", hostId = v.hosts.firstOrNull()?.id ?: "", localPort = 8080, remoteHost = "127.0.0.1", remotePort = 80) }, containerColor = Accent, contentColor = OnAccent, shape = CircleShape) { Icon(Icons.Default.Add, "Add rule") } }) { pad ->
+        LazyColumn(Modifier.padding(pad).fillMaxSize()) {
+            item { Text(FORWARD_NOTE + if (v.forwards.all { it.enabled }) "" else " A rule marked off was turned off in the Windows app and doesn't start here.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
+            items(v.forwards, key = { it.id }) { f ->
+                val what = f.summary(Vault.host(f.hostId)?.title ?: "a deleted host")
+                Row2(f.label.ifBlank { "Rule" }, if (f.enabled) what else "$what (off)", { IconTile(Icons.Default.SwapHoriz, if (f.enabled) Accent else Muted) },
+                    { IconButton({ ask = DeleteQuestion("Delete port forward “${f.label.ifBlank { what }}”?") { Vault.update { s -> s.copy(forwards = s.forwards.filter { it.id != f.id }) } } }) { Icon(Icons.Default.Delete, "Delete", tint = Muted) } }) { editing = f } }
+            item { Spacer(Modifier.height(90.dp)) }
         }
-    }
-    if (add) {
-        var label by remember { mutableStateOf("") }; var hostId by remember { mutableStateOf(v.hosts.firstOrNull()?.id) }
-        var lp by remember { mutableStateOf("8080") }; var rh by remember { mutableStateOf("127.0.0.1") }; var rp by remember { mutableStateOf("80") }
-        var problem by remember { mutableStateOf<String?>(null) }
-        AlertDialog({ add = false }, title = { Text("New local forward") }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            problem?.let { Text(it, color = Danger) }
-            OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true)
-            Picker("Host", v.hosts.map { it.id to it.title }, hostId) { hostId = it }
-            OutlinedTextField(lp, { lp = it }, label = { Text("Local port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            OutlinedTextField(rh, { rh = it }, label = { Text("Destination host") }, singleLine = true)
-            OutlinedTextField(rp, { rp = it }, label = { Text("Destination port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) } },
-            confirmButton = { TextButton({
-                val l = lp.trim().toIntOrNull(); val r = rp.trim().toIntOrNull()
-                problem = when {
-                    hostId == null -> "Add a host first. The rule starts when you connect to it."
-                    l == null || l !in 1024..65535 -> "The local port must be between 1024 and 65535."
-                    rh.isBlank() -> "Enter the destination host."
-                    r == null || r !in 1..65535 -> "The destination port must be between 1 and 65535."
-                    else -> null
-                }
-                if (problem == null) {
-                    Vault.update { it.copy(forwards = it.forwards + PortForward(label = label, hostId = hostId!!, localPort = l!!, remoteHost = rh.trim(), remotePort = r!!)) }; add = false }
-            }) { Text("Save") } }, dismissButton = { TextButton({ add = false }) { Text("Cancel") } })
     }
 }
 
+private const val FORWARD_NOTE = "Rules start when you connect to their host and stop when that session closes."
+
+@Composable fun ForwardEditor(rule: PortForward, onDone: () -> Unit) {
+    BackHandler { onDone() }
+    val v = Vault.state.value
+    var kind by rememberSaveable { mutableStateOf(rule.kind) }; var label by rememberSaveable { mutableStateOf(rule.label) }; var hostId by rememberSaveable { mutableStateOf(rule.hostId) }
+    var port by rememberSaveable { mutableStateOf(rule.localPort.toString()) }; var to by rememberSaveable { mutableStateOf(rule.remoteHost) }; var toPort by rememberSaveable { mutableStateOf(rule.remotePort.toString()) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val remote = kind == "remote"; val dynamic = kind == "dynamic"
+    fun save() {
+        val p = port.trim().toIntOrNull(); val tp = toPort.trim().toIntOrNull(); val first = if (remote) 1 else 1024
+        problem = when {
+            v.hosts.none { it.id == hostId } -> if (v.hosts.isEmpty()) "Add a host first. The rule starts when you connect to it." else "Choose a host. The rule starts when you connect to it."
+            p == null || p !in first..65535 -> "The ${if (remote) "port on the server" else "local port"} must be between $first and 65535."
+            !dynamic && !validHost(to.trim()) -> "Enter the destination address, such as 127.0.0.1 or db.example.com."
+            !dynamic && (tp == null || tp !in 1..65535) -> "The destination port must be between 1 and 65535."
+            else -> null
+        }
+        if (problem != null) return
+        // A dynamic rule has no destination, so what isn't shown stays as it was.
+        val n = rule.copy(kind = kind, label = label.trim(), hostId = hostId, localPort = p!!, remoteHost = if (dynamic) rule.remoteHost else to.trim(), remotePort = if (dynamic) rule.remotePort else tp!!)
+        Vault.update { s -> s.copy(forwards = if (s.forwards.any { it.id == n.id }) s.forwards.map { if (it.id == n.id) n.copy(enabled = it.enabled) else it } else s.forwards + n) }
+        onDone()
+    }
+    val number = KeyboardOptions(keyboardType = KeyboardType.Number); val wide = Modifier.fillMaxWidth()
+    Scaffold(containerColor = Navy, topBar = { TopTitle(if (v.forwards.any { it.id == rule.id }) "Edit port forward" else "New port forward", onDone) }) { pad ->
+        Column(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Segments(listOf("local" to "Local", "remote" to "Remote", "dynamic" to "Dynamic"), kind) { kind = it; problem = null }
+            Text(when (kind) {
+                "remote" -> "Opens a port on the server and sends it to an address this phone can reach."
+                "dynamic" -> "Turns NET SSH into a SOCKS proxy on this phone. Apps that use it reach the internet through the server."
+                else -> "Opens a port on this phone and sends it to an address the server can reach."
+            }, color = Ink, fontSize = 15.sp)
+            OutlinedTextField(label, { label = it }, wide, label = { Text("Label") }, singleLine = true)
+            Picker("Host", v.hosts.map { it.id to it.title }, hostId) { hostId = it ?: "" }
+            OutlinedTextField(port, { port = it }, wide, label = { Text(if (remote) "Port on the server" else "Local port") }, singleLine = true, keyboardOptions = number)
+            if (!dynamic) {
+                OutlinedTextField(to, { to = it }, wide, label = { Text("Destination address") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                OutlinedTextField(toPort, { toPort = it }, wide, label = { Text("Destination port") }, singleLine = true, keyboardOptions = number)
+            }
+            problem?.let { Text(it, color = Danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            Button(::save, wide.heightIn(min = 52.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)) { Text("Save", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+            Text(FORWARD_NOTE, color = Muted, fontSize = 13.sp); Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable private fun Segments(options: List<Pair<String, String>>, selected: String, pick: (String) -> Unit) =
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Chip).padding(3.dp).selectableGroup()) {
+        options.forEach { (id, name) -> val on = id == selected
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) Accent else Color.Transparent).selectable(on, role = Role.RadioButton) { pick(id) }.heightIn(min = 42.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                Text(name, color = if (on) OnAccent else Ink, fontSize = 15.sp.atMost(1.4f), fontWeight = FontWeight.Medium, maxLines = 1) } }
+    }
 
 // ---------------- Account & Sync ----------------
 @Composable fun AccountScreen(onBack: () -> Unit) {

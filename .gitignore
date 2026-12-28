@@ -10,6 +10,7 @@ local.properties
 # local Claude settings
 .claude/settings.local.json
 *.log
+build-emulator/
 
 # fetched by scripts/get-terminal-jar.py
 app/libs/*.jar
@@ -17,4 +18,3 @@ app/libs/*.jar
 google-oauth.properties
 # your own key for crash reports
 app/sentry.properties
-build-emulator/
