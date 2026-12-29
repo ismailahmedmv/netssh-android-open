@@ -16,6 +16,24 @@ class SyncV2Test {
         assertNull(SyncCrypto.open(res("vault.json"), "wrong password"))
     }
 
+    /** The header lies in cloud storage. Whatever it says, the key must be as strong as the format promises. */
+    @Test fun headerCantAskForAWeakKey() {
+        val salt = ByteArray(16) { 7 }
+        fun header(iter: Int?, kdf: String, salt: ByteArray, key: ByteArray) = buildJsonObject {
+            put("v", 2); put("kdf", kdf); if (iter != null) put("iter", iter); put("salt", SyncCrypto.b64(salt))
+            put("check", SyncCrypto.seal(key, SyncCrypto.CHECK.toByteArray(), SyncCrypto.HEADER))
+        }.toString()
+        fun weak(iter: Int, salt: ByteArray) = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(javax.crypto.spec.PBEKeySpec("pw".toCharArray(), salt, iter, 256)).encoded
+        val good = SyncCrypto.derive("pw", salt)
+        assertArrayEquals(good, SyncCrypto.open(header(SyncCrypto.ITER, "pbkdf2-sha256", salt, good), "pw"))
+        for (n in listOf(1, 1000, SyncCrypto.ITER - 1)) assertNull("$n", SyncCrypto.open(header(n, "pbkdf2-sha256", salt, weak(n, salt)), "pw"))
+        for (n in listOf(Int.MIN_VALUE, -1, 0, 5_000_001, Int.MAX_VALUE, null)) assertNull("$n", SyncCrypto.open(header(n, "pbkdf2-sha256", salt, good), "pw"))
+        assertNull(SyncCrypto.open(header(SyncCrypto.ITER, "none", salt, good), "pw"))
+        val short = ByteArray(8) { 7 }
+        assertNull(SyncCrypto.open(header(SyncCrypto.ITER, "pbkdf2-sha256", short, weak(SyncCrypto.ITER, short)), "pw"))
+    }
+
     @Test fun deviceFileUnseals() {
         val key = SyncCrypto.open(res("vault.json"), fixture["password"]!!.jsonPrimitive.content)!!
         val name = fixture["deviceFile"]!!.jsonPrimitive.content

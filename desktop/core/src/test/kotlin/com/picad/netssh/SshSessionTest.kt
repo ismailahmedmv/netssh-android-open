@@ -75,7 +75,10 @@ class SshSessionTest : SshTestBase() {
         val h = Host(hostname = "127.0.0.1", port = freePort(), username = "u"); saved(h)
         assertEquals("Connection refused. Is SSH running on that port?", failed(h))
         ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { web ->
-            thread(isDaemon = true) { runCatching { web.accept().use { it.getOutputStream().write("HTTP/1.1 400 Bad\r\n\r\n".toByteArray()) } } }
+            thread(isDaemon = true) { runCatching { web.accept().use {
+                // Reads what the app sends before closing: Windows drops the answer when unread data is left.
+                it.getOutputStream().write("HTTP/1.1 400 Bad\r\n\r\n".toByteArray()); it.shutdownOutput(); it.getInputStream().readAllBytes()
+            } } }
             assertTrue("SSH server" in failed(h.copy(port = web.localPort)))
         }
         assertTrue("jump host" in failed(h.copy(jumpHostId = "gone")))
