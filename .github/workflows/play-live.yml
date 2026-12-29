@@ -42,19 +42,24 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      version-code: ${{ steps.find.outputs.version-code }}
     steps:
-      - env:
+      - id: find
+        env:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ inputs.build }}
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
         run: |
-          [[ "$BUILD" =~ ^[0-9]{1,6}$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::The build is a number and the version looks like 1.2"; exit 1; }
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
-            | select(.run_number + 10 == $BUILD and .display_title == \"Google Play upload\")][0].head_sha // \"\"")
-          [ -n "$commit" ] || { echo "::error::No finished upload to the testers has build $BUILD."; exit 1; }
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,3}$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::The build is a number and the version looks like 1.2"; exit 1; }
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
+            | select(.display_title == \"Google Play upload $VERSION ($BUILD)\") | \"\(.head_sha) \(.run_number + 10)\"][0] // \"\"")
+          [ -n "$found" ] || { echo "::error::No finished upload to the testers is $VERSION ($BUILD)."; exit 1; }
+          read -r commit code <<< "$found"
           gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/app/build.gradle.kts?ref=$commit" | grep -qF "versionName = \"$VERSION\"" \
             || { echo "::error::Build $BUILD isn't version $VERSION."; exit 1; }
+          echo "version-code=$code" >> "$GITHUB_OUTPUT"
           { echo "## $VERSION, build $BUILD, for everyone on Google Play"; echo "Code: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$commit"
             echo; echo "What's new:"; echo; printf '%s\n' "$NOTES" | sed 's/^/> /'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -96,9 +101,9 @@ jobs:
       - name: Go live
         env:
           PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
-          BUILD: ${{ inputs.build }}
+          CODE: ${{ needs.check.outputs.version-code }}
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
         run: |
           set -o pipefail
-          python3 -I scripts/play-live.py "$BUILD" "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/play-live.py "$CODE" "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
