@@ -75,8 +75,15 @@ jobs:
           done
           before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
             | select(.display_title | startswith(\"Google Play upload\"))
-            | select(.head_sha == \"$GITHUB_SHA\" or .display_title == \"Google Play upload $VERSION ($BUILD)\")] | length")
-          [ "$before" = 0 ] || { echo "::error::The testers have this code or this build number already. Nothing was built."; exit 1; }
+            | select(.head_sha == \"$GITHUB_SHA\")] | length")
+          [ "$before" = 0 ] || { echo "::error::The testers have this code already. Nothing was built."; exit 1; }
+          # A number is used up once an upload has begun with it, however that ended: Google may have the build, and it holds other code.
+          for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?branch=main&per_page=100" --jq ".workflow_runs[]
+            | select(.id != $GITHUB_RUN_ID and .display_title == \"Google Play upload $VERSION ($BUILD)\") | .id"); do
+            begun=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" --jq "[.jobs[]
+              | select((.name | startswith(\"Sign and upload\")) and (.steps | length) > 0)] | length")
+            [ "$begun" = 0 ] || { echo "::error::$VERSION ($BUILD) was used before. Take the next number. Nothing was built."; exit 1; }
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
