@@ -1,5 +1,5 @@
 name: Google Play, internal testing only
-run-name: ${{ inputs.upload && 'Google Play upload' || 'Google Play try-out, no upload' }}
+run-name: ${{ inputs.upload && format('Google Play upload {0} ({1})', inputs.version, inputs.build) || 'Google Play try-out, no upload' }}
 
 # Builds the Android app, signs it with the upload key and puts it on Google Play's internal testing track.
 # Nothing here can publish to production or to open or closed testing.
@@ -10,12 +10,21 @@ run-name: ${{ inputs.upload && 'Google Play upload' || 'Google Play try-out, no 
 #   (Workload Identity Federation), and the service account can release only to testing tracks.
 # - The app and its libraries are built in the first job, which has no key. The second job runs only scripts/play-internal.py.
 # - It uploads only what has passed the tests and scans, and nothing that an earlier run gave to the testers already.
-# - The release script starts it with all three inputs. Started by hand, it is a try-out unless Upload is switched on.
+# - The release script starts it with all inputs. Started by hand, it is a try-out unless Upload is switched on.
+# - Build numbers: each version starts at 1, and that is what the app and Play Console's list of releases show. Google also wants a
+#   version code that is higher every time, also from one version to the next. That is this run's number plus 10, and users don't see it.
+#   https://developer.android.com/studio/publish/versioning
 on:
   workflow_dispatch:
     inputs:
       commit:
         description: The commit to build. It stops if main is at another one
+        type: string
+      version:
+        description: The version, for example 1.2. Needed for an upload
+        type: string
+      build:
+        description: Its build number for the testers. 1, 2, 3, and from 1 again for a new version. Needed for an upload
         type: string
       notes:
         description: What's new, for the testers (up to 500 characters)
@@ -52,17 +61,22 @@ jobs:
         if: ${{ inputs.upload }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: Google Play upload
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build }}
         run: |
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,3}$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::An upload needs a version like 1.2 and a build number like 1"; exit 1; }
+          gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/app/build.gradle.kts?ref=$GITHUB_SHA" | grep -qF "versionName = \"$VERSION\"" \
+            || { echo "::error::This code isn't version $VERSION. Nothing was built."; exit 1; }
           TREE=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
           for file in security.yml android.yml; do
             passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?status=success&per_page=100" --jq "[.workflow_runs[]
               | select(.head_commit.tree_id == \"$TREE\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\")] | length")
             [ "$passed" -gt 0 ] || { echo "::error::$file hasn't passed for this code. Run it first. Nothing was built."; exit 1; }
           done
-          before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?status=success&head_sha=$GITHUB_SHA" --jq "[.workflow_runs[]
-            | select(.display_title == \"$TITLE\")] | length")
-          [ "$before" = 0 ] || { echo "::error::The testers have this code already. Nothing was built."; exit 1; }
+          before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
+            | select(.display_title | startswith(\"Google Play upload\"))
+            | select(.head_sha == \"$GITHUB_SHA\" or .display_title == \"Google Play upload $VERSION ($BUILD)\")] | length")
+          [ "$before" = 0 ] || { echo "::error::The testers have this code or this build number already. Nothing was built."; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -75,6 +89,8 @@ jobs:
       # Google Play takes each number once, so a new upload needs a new run, not a re-run.
       - name: Test and build the bundle
         id: bundle
+        env:
+          NETSSH_BUILD: ${{ inputs.build }}   # shown in the app
         run: |
           export NETSSH_VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
           ./gradlew --console=plain testDebugUnitTest :app:bundleRelease
@@ -126,6 +142,7 @@ jobs:
         env:
           PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
           VERSION_CODE: ${{ needs.build.outputs.version-code }}
+          NAME: ${{ format('{0} ({1})', inputs.version, inputs.build) }}
           NOTES: ${{ inputs.notes }}
           ACTION: ${{ inputs.upload && 'upload' || 'try' }}
         run: python3 -I scripts/play-internal.py "$ACTION" bundle/app-release.aab "$VERSION_CODE"

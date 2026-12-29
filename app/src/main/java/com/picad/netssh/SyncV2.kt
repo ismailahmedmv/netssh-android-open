@@ -21,8 +21,15 @@ object SyncCrypto {
     private val b64 = Base64.getEncoder()
     private val unb64 = Base64.getDecoder()
 
-    fun derive(password: String, salt: ByteArray, iter: Int = ITER): ByteArray =
-        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(password.toCharArray(), salt, iter, 256)).encoded
+    /** What a header may ask for (docs/sync-v2-format.md). It comes from cloud storage, so it can't be trusted to ask for enough. */
+    private val ITERS = ITER..5_000_000
+    private const val MIN_SALT = 16
+
+    /** Throws when the settings are out of range. */
+    fun derive(password: String, salt: ByteArray, iter: Int = ITER): ByteArray {
+        require(iter in ITERS && salt.size >= MIN_SALT) { "Sync key settings out of range" }
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(password.toCharArray(), salt, iter, 256)).encoded
+    }
 
     fun seal(key: ByteArray, plain: ByteArray, aad: String, iv: ByteArray = ByteArray(12).also { rng.nextBytes(it) }): String {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
@@ -47,8 +54,11 @@ object SyncCrypto {
     /** The vault key if [password] is right for this header, else null. */
     fun open(header: String, password: String): ByteArray? {
         val h = Json.parseToJsonElement(header).jsonObject
-        if (h["v"]?.jsonPrimitive?.int != 2) return null
-        val key = derive(password, unb64.decode(h["salt"]!!.jsonPrimitive.content), h["iter"]?.jsonPrimitive?.int ?: ITER)
+        if (h["v"]?.jsonPrimitive?.int != 2 || h["kdf"]?.jsonPrimitive?.content != "pbkdf2-sha256") return null
+        val salt = runCatching { unb64.decode(h["salt"]!!.jsonPrimitive.content) }.getOrNull() ?: return null
+        val iter = h["iter"]?.jsonPrimitive?.intOrNull ?: return null
+        if (iter !in ITERS || salt.size < MIN_SALT) return null
+        val key = derive(password, salt, iter)
         return if (checks(header, key)) key else null
     }
     fun checks(header: String, key: ByteArray): Boolean {
