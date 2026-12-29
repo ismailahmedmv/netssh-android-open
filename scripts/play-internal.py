@@ -2,7 +2,8 @@
 """Signs a release bundle and puts it on Google Play's internal testing track. Used by .github/workflows/play-internal.yml.
 
     play-internal.py sign BUNDLE           needs ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD
-    play-internal.py upload BUNDLE CODE    needs PLAY_TOKEN, a Google access token for the Play Developer API. NOTES: what's new
+    play-internal.py upload BUNDLE CODE    needs PLAY_TOKEN, a Google access token for the Play Developer API. NOTES: what's new.
+                                           NAME: what Play Console calls it, like 1.2 (1)
     play-internal.py try BUNDLE CODE       the same checks, but it uploads and changes nothing
 
 It never touches another track, and it stops if Google is reviewing other changes, because publishing would cancel that review.
@@ -83,12 +84,12 @@ def upload(bundle, code, really=True):
     sent = call("POST", f"/upload{edit}/bundles?uploadType=media", data=pathlib.Path(bundle).read_bytes(), timeout=600)
     if sent["versionCode"] != code:
         sys.exit(f"The bundle has version code {sent['versionCode']}, not {code}. Nothing was changed.")
-    release = {"versionCodes": [str(code)], "status": "completed"}
+    release = {"name": os.environ["NAME"], "versionCodes": [str(code)], "status": "completed"}   # Play Console shows the name, users don't see it
     if notes:
         release["releaseNotes"] = [{"language": call("GET", f"{edit}/details").get("defaultLanguage", "en-US"), "text": notes}]
     call("PUT", f"{edit}/tracks/{track}", body={"track": track, "releases": [release]})
     call("POST", f"{edit}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW")
-    print(f"Version code {code} is on the internal testing track.")
+    print(f"{os.environ['NAME']}, version code {code}, is on the internal testing track.")
 
 
 if __name__ == "__main__":
