@@ -49,7 +49,7 @@ class PlayInternal(unittest.TestCase):
         self.bundle.write_bytes(b"bundle")
 
     def run_it(self, action, code="12", notes="", attempt="1"):
-        env = {"PATH": os.environ["PATH"], "PLAY_API": f"http://127.0.0.1:{self.play.server_port}", "PLAY_TOKEN": "secret-token", "NOTES": notes,
+        env = {"PATH": os.environ["PATH"], "PLAY_API": f"http://127.0.0.1:{self.play.server_port}", "PLAY_TOKEN": "secret-token", "NOTES": notes, "NAME": "1.2 (1)",
                "GITHUB_RUN_ATTEMPT": attempt}
         done = subprocess.run([sys.executable, "-I", SCRIPT, action, self.bundle, code], env=env, capture_output=True, text=True, timeout=60)
         self.assertNotIn("secret-token", done.stdout + done.stderr)
@@ -60,7 +60,7 @@ class PlayInternal(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.play.calls[-2:], [
             ("PUT", "/7/tracks/internal", {"track": "internal", "releases": [
-                {"versionCodes": ["12"], "status": "completed", "releaseNotes": [{"language": "en-GB", "text": "A new list."}]}]}),
+                {"name": "1.2 (1)", "versionCodes": ["12"], "status": "completed", "releaseNotes": [{"language": "en-GB", "text": "A new list."}]}]}),
             ("POST", "/7:commit", 0)])
 
     def test_a_try_out_changes_nothing(self):
