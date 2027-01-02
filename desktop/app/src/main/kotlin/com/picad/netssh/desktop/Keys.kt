@@ -76,7 +76,7 @@ internal fun inWords(names: List<String>) = if (names.size < 2) names.joinToStri
 
 /** Copies a text, then calls back. On Windows this fails while another program has the clipboard open. */
 @OptIn(ExperimentalComposeUiApi::class)
-@Composable private fun copier(app: App): (String, () -> Unit) -> Unit {
+@Composable internal fun copier(app: App): (String, () -> Unit) -> Unit {
     val clipboard = LocalClipboard.current; val scope = rememberCoroutineScope()
     return { text, done -> scope.launch {
         try { clipboard.setClipEntry(ClipEntry(StringSelection(text))); done() } catch (e: CancellationException) { throw e } catch (_: Exception) { app.problem = "The clipboard is in use by another program. Try again." }

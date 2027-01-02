@@ -1,20 +1,23 @@
 package com.picad.netssh.desktop
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.picad.netssh.*
 
-private const val KEPT = "Saved on this PC, encrypted with your Windows account."
+private const val KEPT = "Kept encrypted with your Windows account."
 internal const val UNREADABLE = "This Windows account can't read the saved password. Type it again."
 
-/** Adds [host] to the vault, or changes it when the vault has a host with its id. */
-@Composable fun HostEditor(app: App, host: Host, onClose: () -> Unit) {
+/** Adds [host] to the vault, or changes it when the vault has a host with its id. [saved] runs after Save, before [onClose]. */
+@Composable fun HostEditor(app: App, host: Host, saved: () -> Unit = {}, onClose: () -> Unit) {
     val v = Vault.state.collectAsState().value; val new = remember { Vault.host(host.id) == null }
     var label by remember { mutableStateOf(host.label) }; var hostname by remember { mutableStateOf(host.hostname) }; var port by remember { mutableStateOf("${host.port}") }
     var user by remember { mutableStateOf(host.username) }; var group by remember { mutableStateOf(host.group) }
@@ -23,6 +26,9 @@ internal const val UNREADABLE = "This Windows account can't read the saved passw
     var keyId by remember { mutableStateOf(host.keyId) }; val key = keyId.takeIf { id -> v.keys.any { it.id == id } }
     var jumpId by remember { mutableStateOf(host.jumpHostId) }; val jumps = v.hosts.filter { it.id != host.id }; val jump = jumpId.takeIf { id -> jumps.any { it.id == id } }
     var snippetId by remember { mutableStateOf(host.startupSnippetId) }; val snippet = snippetId.takeIf { id -> v.snippets.any { it.id == id } }
+    val desktopBefore = remember { host.desktopPortNumber?.toString() ?: "" }; var desktopPort by remember { mutableStateOf(desktopBefore) }; var badDesktop by remember { mutableStateOf<String?>(null) }
+    val qualityBefore = remember { RfbQuality.of(host.desktopQuality) }; var quality by remember { mutableStateOf(qualityBefore) }; var viewOnly by remember { mutableStateOf(host.desktopViewOnly != false) }
+    val desktopSaved = remember { Secrets.has(host.desktopAccount) }; var forget by remember { mutableStateOf(false) }
     var badHost by remember { mutableStateOf<String?>(null) }; var badPort by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }; val first = remember { FocusRequester() }
 
@@ -31,12 +37,17 @@ internal const val UNREADABLE = "This Windows account can't read the saved passw
     fun save() {
         split(); val p = port.trim().toIntOrNull()?.takeIf { it in 1..65535 }
         badHost = if (validHost(hostname.trim())) null else "Enter a valid hostname or IP address."; badPort = if (p != null) null else "From 1 to 65535."
-        if (badHost != null || p == null) return
+        val dp = desktopPort.trim().let { if (it.isEmpty()) null else it.toIntOrNull() ?: 0 }; badDesktop = if (dp == null || dp in 1..65535) null else "From 1 to 65535."
+        if (badHost != null || p == null || badDesktop != null) return
         // Unchanged stays untouched, also a password that can't be read here. The rest starts from the host as it is now: sync may have changed it.
         if (app.save {
             if (password != before) Secrets.set(host.passwordAccount, password)
-            Vault.upsertHost((Vault.host(host.id) ?: host).copy(label = label.trim(), hostname = hostname.trim(), port = p, username = user.trim(), group = group.trim(), keyId = key, jumpHostId = jump, startupSnippetId = snippet))
-        }) onClose()
+            if (forget) Secrets.set(host.desktopAccount, null)
+            val now = Vault.host(host.id) ?: host
+            Vault.upsertHost(now.copy(desktopPort = if (desktopPort.trim() == desktopBefore) now.desktopPort else dp ?: now.desktopPort?.let { 0 },   // 0 and not null after it was set, so that clearing it syncs too
+                desktopQuality = if (quality == qualityBefore) now.desktopQuality else quality.label, desktopViewOnly = if (viewOnly == (host.desktopViewOnly != false)) now.desktopViewOnly else viewOnly,
+                label = label.trim(), hostname = hostname.trim(), port = p, username = user.trim(), group = group.trim(), keyId = key, jumpHostId = jump, startupSnippetId = snippet))
+        }) { saved(); onClose() }
     }
 
     Modal(if (new) "New Host" else "Edit Host", onClose, 600.dp, ::save, first, buttons = { Btn("Cancel", onClick = onClose); Btn("Save", kind = Kind.PRIMARY, onClick = ::save) }) {
@@ -65,6 +76,15 @@ internal const val UNREADABLE = "This Windows account can't read the saved passw
             }
             Picker(snippet, listOf(null to "None") + v.snippets.map { it.id to it.name }, "Startup snippet", m) { snippetId = it }
         }
+        Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Ui.line))
+        SectionTitle("Remote desktop", Modifier.semantics { heading() })
+        Two { m ->
+            Field(desktopPort, { desktopPort = it; badDesktop = null }, "Port on the server", m, "Automatic (5901 or 5900)", problem = badDesktop, onEnter = ::save)
+            Picker(quality, RfbQuality.entries.map { it to it.label }, "Quality", m) { quality = it }
+        }
+        SwitchRow("Open as view only", viewOnly, "You only watch until you click Take control.", pad = 0.dp) { viewOnly = it }
+        Hint("The desktop always goes through your SSH connection. It is never opened to the internet.", size = 12.sp)
+        if (desktopSaved) { if (forget) Hint("The desktop's password is removed when you save.", size = 12.sp) else TextBtn("Forget the desktop's password", Modifier.offset(x = (-4).dp), Ui.danger, 13.sp) { forget = true } }
     }
 }
 

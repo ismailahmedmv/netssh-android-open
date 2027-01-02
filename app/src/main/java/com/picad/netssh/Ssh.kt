@@ -49,7 +49,11 @@ object Sessions {
     }
     fun close(s: SshSession) { s.disconnect(); open.remove(s); if (active.value == s) active.value = null }
     /** The user is back in the app. */
-    fun returned() = open.forEach { it.returned() }
+    fun returned() { open.forEach { it.returned() }; desktop.value?.returned() }
+
+    /** The remote desktop on the screen. */
+    val desktop = mutableStateOf<DesktopModel?>(null)
+    fun openDesktop(h: Host) { desktop.value?.close(); desktop.value = DesktopModel(h).also { it.start() } }
 }
 
 private val main = Handler(Looper.getMainLooper())

@@ -41,7 +41,7 @@ object KeyInstaller {
             val out = SshLink(target).use { link ->
                 val c = link.connect { c ->
                     if (password.isEmpty()) logIn(c, target)
-                    else try { c.authPassword(target.username, password) } catch (e: UserAuthException) { failIfLost(e); throw SshError("Login failed. Check the username and password.", e) }
+                    else try { passwordLogin(c, target.username, password) } catch (e: UserAuthException) { failIfLost(e); throw SshError("Login failed. Check the username and password.", e) }
                 }
                 val limit = later(30_000) { link.close() }
                 try { c.startSession().use { it.exec(command(line, comment)).inputStream.bufferedReader().readText() } } finally { limit.cancel(false) }

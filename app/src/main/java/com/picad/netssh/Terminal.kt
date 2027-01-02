@@ -150,12 +150,12 @@ class NetViewClient(val view: () -> TerminalView?, val ctrl: MutableState<Boolea
 }
 
 /** Over the terminal when it isn't connected: why, and what can be done about it. [edit] is null when the host was deleted. */
-@Composable fun SessionEndCard(e: SessionEnd, modifier: Modifier, reconnect: () -> Unit, edit: (() -> Unit)?, close: () -> Unit) =
+@Composable fun SessionEndCard(e: SessionEnd, modifier: Modifier, reconnect: () -> Unit, edit: (() -> Unit)?, again: String? = null, close: () -> Unit) =
     Column(modifier.padding(16.dp).widthIn(max = 480.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).pointerInput(Unit) {}   // a tap here isn't for the terminal
         .verticalScroll(rememberScrollState()).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(e.kind.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         Text(e.message, color = Ink, fontSize = 15.sp)
-        CardButton(e.kind.again, Accent, OnAccent, Modifier.fillMaxWidth(), reconnect)
+        CardButton(again ?: e.kind.again, Accent, OnAccent, Modifier.fillMaxWidth(), reconnect)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (edit != null) CardButton("Edit host", Chip, Ink, Modifier.weight(1f), edit)
             CardButton("Close", Chip, Ink, Modifier.weight(1f), close)

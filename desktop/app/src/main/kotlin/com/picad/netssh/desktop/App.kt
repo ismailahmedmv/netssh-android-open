@@ -14,15 +14,20 @@ import javax.swing.SwingUtilities
 enum class Page(val title: String) { HOSTS("Hosts"), KEYS("Keychain"), SNIPPETS("Snippets"), FORWARDS("Port Forwarding"), KNOWN("Known Hosts"), SYNC("Sync"), SETTINGS("Settings") }
 enum class Side(val title: String) { SNIPPETS("Snippets"), SFTP("SFTP"), FORWARDS("Forwards") }
 
+/** One tab of the window, besides the Vault: a terminal ([Tab]) or a desktop ([DesktopTab]). */
+sealed class OpenTab { val id = newId(); abstract val host: Host }
+
 /** One open connection. Connecting again keeps the tab and replaces what is in it. */
-class Tab(val host: Host, side: Side) {
-    val id = newId()
+class Tab(override val host: Host, side: Side) : OpenTab() {
     var session by mutableStateOf(SshSession(host)); internal set
     var view by mutableStateOf(TerminalView(session, Vault.s.settings)); internal set
     var side by mutableStateOf(side)
     /** Kept here, so a transfer goes on while another tab or panel is shown. */
     var files by mutableStateOf<Files?>(null)
 }
+
+/** A remote desktop. Its model connects again by itself, so the tab stays the same. */
+class DesktopTab(val model: DesktopModel) : OpenTab() { override val host get() = model.host }
 
 /** All terminals in one Swing panel: a hidden one keeps its size, so its shell isn't resized each time the tab changes. */
 class Deck {
@@ -39,15 +44,17 @@ class KeyQuestion(val about: HostKeyQuestion) { val answer = CompletableFuture<B
 /** What the window shows. Use it on the UI thread, which is Swing's event thread. */
 open class App {
     var page by mutableStateOf(Page.HOSTS)
-    val tabs = mutableStateListOf<Tab>()
+    val tabs = mutableStateListOf<OpenTab>()
     /** Null: the Vault tab. */
-    var active by mutableStateOf<Tab?>(null); private set
+    var active by mutableStateOf<OpenTab?>(null); private set
     val deck = Deck()
 
     // Dialogs that can be opened from more than one place.
     var editing by mutableStateOf<Host?>(null)
+    /** Called once the host in [editing] is saved. */
+    var edited: (() -> Unit)? = null
     var installing by mutableStateOf<Pair<Host?, SshKey?>?>(null)
-    var closing by mutableStateOf<Tab?>(null)
+    var closing by mutableStateOf<OpenTab?>(null)
     var quitting by mutableStateOf(false)
     var problem by mutableStateOf<String?>(null)
     val questions = mutableStateListOf<KeyQuestion>()
@@ -58,7 +65,27 @@ open class App {
 
     fun show(p: Page) { page = p; select(null) }
 
-    fun select(t: Tab?) { active = t; if (t != null) { deck.show(t); t.view.focus() } }
+    fun select(t: OpenTab?) {
+        if (t !== active || t !is DesktopTab) fullScreen = false   // another desktop would look like the one before
+        active = t; picks++
+        if (t is Tab) { deck.show(t); t.view.focus() }
+        look()
+    }
+
+    /** Goes up each time a tab is picked, also the one that is already open: its button took the keyboard. */
+    var picks by mutableStateOf(0); private set
+
+    /** The desktop fills the whole screen, without the tabs. */
+    var fullScreen by mutableStateOf(false)
+    /** The window is in the taskbar. */
+    var minimized = false; set(on) { field = on; look() }
+    /** A desktop that nobody can see gets nothing that is still waiting, and asks for no pictures. */
+    private fun look() = tabs.forEach { if (it is DesktopTab) it.model.look(it === active && !minimized) }
+    /** The window isn't the one with the keyboard any more, so the end of a key press would go elsewhere. */
+    fun away() { (active as? DesktopTab)?.model?.letGo() }
+
+    /** Opens a new tab with the desktop of [host]. */
+    open fun openDesktop(host: Host) { val m = DesktopModel(host, this); val t = DesktopTab(m); m.onClose = { closeNow(t) }; tabs += t; select(t); m.start() }
 
     /** Opens a new tab for [host] and connects. */
     open fun connect(host: Host, side: Side = Side.SNIPPETS) { val t = Tab(host, side); wire(t); tabs += t; select(t) }
@@ -71,23 +98,24 @@ open class App {
     }
 
     private fun wire(t: Tab) { deck.add(t); t.view.onWindowKey = { key(it) } }
-    private fun drop(t: Tab) { t.files?.close(); deck.remove(t.view); t.view.dispose() }
+    private fun drop(t: OpenTab) { when (t) { is Tab -> { t.files?.close(); deck.remove(t.view); t.view.dispose() }; is DesktopTab -> t.model.close() } }
 
     /** Asks first when the connection is still in use. */
-    fun close(t: Tab) { if (busy(t)) closing = t else closeNow(t) }
-    fun closeNow(t: Tab) {
+    fun close(t: OpenTab) { if (busy(t)) closing = t else closeNow(t) }
+    fun closeNow(t: OpenTab) {
         val at = tabs.indexOf(t); if (at < 0) return
         tabs.removeAt(at); if (active === t) select(tabs.getOrNull(at) ?: tabs.lastOrNull())
         drop(t)
     }
-    fun busy(t: Tab) = t.session.status.value == SessionStatus.CONNECTED
+    /** Programs run in it that would stop. Those on a desktop go on without us. */
+    fun busy(t: OpenTab) = t is Tab && t.session.status.value == SessionStatus.CONNECTED
     fun closeAll() = tabs.toList().forEach(::closeNow)
 
     private fun cycle(by: Int) { val all = listOf(null) + tabs; select(all[Math.floorMod(all.indexOf(active) + by, all.size)]) }
 
     /** The window's own shortcuts: Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+W, Ctrl+T, and Ctrl+F for the hosts. False: not one of them. */
     fun key(code: Int, ctrl: Boolean, shift: Boolean): Boolean {
-        if (!ctrl) return false
+        if (!ctrl || (active as? DesktopTab)?.model?.ready == true) return false   // in control they go to the desktop
         when {
             code == KeyEvent.VK_TAB -> cycle(if (shift) -1 else 1)
             shift -> return false
@@ -111,7 +139,7 @@ open class App {
     }
 
     /** The terminal follows the settings, also when sync changes them. */
-    fun apply(s: Settings) = tabs.forEach { it.view.setTheme(themeNamed(s.theme)); it.view.setFontSize(s.fontSize); it.view.setBackspaceCtrlH(s.backspaceCtrlH) }
+    fun apply(s: Settings) = tabs.filterIsInstance<Tab>().forEach { it.view.setTheme(themeNamed(s.theme)); it.view.setFontSize(s.fontSize); it.view.setBackspaceCtrlH(s.backspaceCtrlH) }
 }
 
 private val variable = Regex("""\{\{([A-Za-z0-9_]+)\}\}""")

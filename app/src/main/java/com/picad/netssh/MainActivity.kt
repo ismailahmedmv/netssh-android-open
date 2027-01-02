@@ -71,7 +71,7 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
-            val keepOn = Vault.state.value.settings.keepScreenOn && Sessions.open.isNotEmpty()
+            val keepOn = Vault.state.value.settings.keepScreenOn && (Sessions.open.isNotEmpty() || Sessions.desktop.value != null)
             LaunchedEffect(keepOn) { if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             val block = Vault.state.value.settings.blockScreenshots
             LaunchedEffect(block) { blockScreenshots(block) }
@@ -110,9 +110,10 @@ class MainActivity : FragmentActivity() {
     private var authenticating = false   // an unlock prompt is open
     private var stoppedAt = 0L           // when the app left the screen; 0 = it did not
 
-    override fun onStop() { super.onStop(); if (!isChangingConfigurations) stoppedAt = android.os.SystemClock.elapsedRealtime() }
+    override fun onStop() { super.onStop(); Sessions.desktop.value?.away(!isChangingConfigurations); if (!isChangingConfigurations) stoppedAt = android.os.SystemClock.elapsedRealtime() }
     override fun onStart() {
         super.onStart()
+        Sessions.desktop.value?.watch(true)
         if (stoppedAt != 0L) Sessions.returned()
         val away = stoppedAt != 0L && android.os.SystemClock.elapsedRealtime() - stoppedAt > 60_000
         stoppedAt = 0L
@@ -193,6 +194,7 @@ enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.
 @Composable fun Root() {
     val active = Sessions.active.value
     var tab by rememberSaveable { mutableStateOf(Tab.Vaults) }
+    Sessions.desktop.value?.let { key(it) { DesktopScreen(it) }; return }
     if (active != null) { TerminalScreen(active); return }
     val p = Look.p.value
     val icon: @Composable (Tab) -> Unit = { t -> if (t == Tab.Connections && Sessions.open.isNotEmpty()) BadgedBox({ Badge(containerColor = Accent, contentColor = OnAccent) { Text("${Sessions.open.size}") } }) { Icon(t.icon, t.label) } else Icon(t.icon, t.label) }

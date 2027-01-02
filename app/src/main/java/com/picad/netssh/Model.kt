@@ -14,7 +14,16 @@ fun newId() = UUID.randomUUID().toString()
     val username: String = "", val keyId: String? = null, val jumpHostId: String? = null,
     val group: String = "", val startupSnippetId: String? = null, val lastConnected: Long? = null,
     val identityId: String? = null,   // a login shared by several hosts, made on an iPhone, iPad or Mac
-) { val title get() = label.ifBlank { hostname }; val passwordAccount get() = "host-pw-$id" }
+    // Remote desktop, the same as on the iPhone. Null: never set, which is what the comment says.
+    val desktopPort: Int? = null,          // on the server itself; null and 0: look for one
+    val desktopViewOnly: Boolean? = null,  // null: yes
+    val desktopQuality: String? = null,    // "Auto", "Low", "Medium" or "High"; null: Auto
+) {
+    val title get() = label.ifBlank { hostname }; val passwordAccount get() = "host-pw-$id"
+    val desktopPortNumber get() = desktopPort?.takeIf { it in 1..65535 }
+    /** The desktop's own login, see DesktopLogin. Only on this phone, not synced. */
+    val desktopAccount get() = "host-vnc-$id"
+}
 
 @Serializable data class SshKey(val id: String = newId(), val label: String, val type: String, val publicKey: String) {
     val secretAccount get() = "key-$id"; val passphraseAccount get() = "key-pp-$id"
@@ -69,7 +78,7 @@ object Vault {
         onChange?.invoke()
     }
     fun upsertHost(h: Host) = update { s -> s.copy(hosts = if (s.hosts.any { it.id == h.id }) s.hosts.map { if (it.id == h.id) h else it } else s.hosts + h) }
-    fun deleteHost(id: String) { Secrets.set("host-pw-$id", null); update { s -> s.copy(hosts = s.hosts.filter { it.id != id }, forwards = s.forwards.filter { it.hostId != id }, deleted = s.deleted + id) } }
+    fun deleteHost(id: String) { Secrets.set("host-pw-$id", null); Secrets.set("host-vnc-$id", null); update { s -> s.copy(hosts = s.hosts.filter { it.id != id }, forwards = s.forwards.filter { it.hostId != id }, deleted = s.deleted + id) } }
     fun host(id: String?) = s.hosts.firstOrNull { it.id == id }
     fun key(id: String?) = s.keys.firstOrNull { it.id == id }
     fun identity(id: String?) = s.identities.firstOrNull { it.id == id }

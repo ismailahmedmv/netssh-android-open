@@ -65,7 +65,8 @@ enum class Icon(internal val path: String) {
     KEY("M4 15a4 4 0 1 0 8 0a4 4 0 1 0 -8 0 M11 12l9 -9 M16 7l3 3"), CODE("M8 7l-5 5l5 5 M16 7l5 5l-5 5"), ARROWS("M4 8h15l-3 -3 M20 16h-15l3 3"),
     SHIELD("M12 3l8 3v6c0 5 -3.5 8 -8 9c-4.5 -1 -8 -4 -8 -9v-6z M8.5 12l2.5 2.5l4.5 -4.5"), CLOUD("M7 18a4 4 0 0 1 0 -8a5.5 5.5 0 0 1 10.6 1.2a3.5 3.5 0 0 1 -0.6 6.8z"),
     UP("M12 19v-14 M6 11l6 -6l6 6"), UPLOAD("M12 15v-11 M7 9l5 -5l5 5 M4 16v4h16v-4"), DOWN("M12 5v14 M6 13l6 6l6 -6"), CHEVRON("M6 9l6 6l6 -6"), REFRESH("M20 12a8 8 0 1 1 -2.5 -5.8 M20 3v4.5h-4.5"), NEW_FOLDER("M3 7h6l2 2h10v10h-18z M12 11.5v5 M9.5 14h5"),
-    MINIMIZE("M5 12h14"), MAXIMIZE("M5 5h14v14h-14z"), RESTORE("M5 8h11v11h-11z M8 8v-3h11v11h-3"), MORE("M5 12h.01 M12 12h.01 M19 12h.01"), COPY("M8 8h12v12h-12z M16 8v-4h-12v12h4"), TRASH("M4 7h16 M9 7v-3h6v3 M6 7l1 13h10l1 -13"),
+    MINIMIZE("M5 12h14"), MAXIMIZE("M5 5h14v14h-14z"), RESTORE("M5 8h11v11h-11z M8 8v-3h11v11h-3"), MORE("M5 12h.01 M12 12h.01 M19 12h.01"), COPY("M8 8h12v12h-12z M16 8v-4h-12v12h4"), DESKTOP("M3 5h18v11h-18z M12 16v4 M8 20h8"), EYE("M2 12s4 -7 10 -7s10 7 10 7s-4 7 -10 7s-10 -7 -10 -7z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"),
+    POINTER("M5 3l0 15l4 -4l3 7l2.5 -1l-3 -7l6 0z"), FULL("M4 9v-5h5 M15 4h5v5 M20 15v5h-5 M9 20h-5v-5"), TRASH("M4 7h16 M9 7v-3h6v3 M6 7l1 13h10l1 -13"),
 }
 
 @Composable fun Glyph(icon: Icon, size: Dp = 16.dp, color: Color = Ui.soft, stroke: Float = 2f, modifier: Modifier = Modifier) {

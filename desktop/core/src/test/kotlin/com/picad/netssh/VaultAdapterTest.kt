@@ -50,6 +50,15 @@ class VaultAdapterTest {
         a.apply(listOf(gone("identity/i1"))); assertNull(Vault.identity("i1")); assertFalse(Secrets.has("id-pw-i1"))
     }
 
+    /** What an older app on another device doesn't send must not get lost here. */
+    @Test fun desktopSettingsAreKept() {
+        fun fields() = a.snapshot().first["host/h1"]!!.filterKeys { it.startsWith("desktop") }.mapValues { it.value.toString() }
+        a.apply(listOf(rec("host/h1", """{"hostname":"h"}"""))); assertEquals("nothing is sent that was never set", emptyMap<String, String>(), fields())
+        a.apply(listOf(rec("host/h1", """{"hostname":"h","desktopPort":5902,"desktopViewOnly":false,"desktopQuality":"High"}""")))
+        val all = mapOf("desktopPort" to "5902", "desktopViewOnly" to "false", "desktopQuality" to "\"High\""); assertEquals(all, fields())
+        a.apply(listOf(rec("host/h1", """{"hostname":"new"}"""))); assertEquals("a device that doesn't know them changes nothing", all, fields())
+    }
+
     @Test fun groupRenamesAndDeletes() {
         Vault.update { it.copy(hosts = listOf(Host("a", group = "Servers"), Host("b", group = "Lab"), Host("c", group = "Old"))) }
         val s = SyncCrypto.groupId("Servers"); val l = SyncCrypto.groupId("Lab"); val o = SyncCrypto.groupId("Old")

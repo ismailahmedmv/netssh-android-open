@@ -102,9 +102,11 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
 
 @Composable fun Section(text: String) = Text(text, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp))
 
+/** Like 1.2 (1). The number in brackets starts again with every version. Google's version code can't, so it isn't shown. */
 @Composable private fun appVersion(): String {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    return remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
+    val build = BuildConfig.SHOWN_BUILD
+    return remember { (runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "") + if (build.isEmpty()) "" else " ($build)" }
 }
 
 // ---------------- Hosts ----------------
@@ -172,11 +174,13 @@ fun tileColor(seed: String) = TilePalette[(seed.hashCode() and 0x7fffffff) % Til
                         { IconButton({ menuFor = h }) { Icon(Icons.Default.MoreVert, "More", tint = Muted) } }) { Sessions.connect(h) }
                     DropdownMenu(menuFor == h, { menuFor = null }) {
                         DropdownMenuItem({ Text("Connect") }, { menuFor = null; Sessions.connect(h) }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) })
+                        DropdownMenuItem({ Text("Desktop") }, { menuFor = null; Sessions.openDesktop(h) }, leadingIcon = { Icon(Icons.Default.DesktopWindows, null) })
                         DropdownMenuItem({ Text("Edit") }, { menuFor = null; editing = h }, leadingIcon = { Icon(Icons.Default.Edit, null) })
                         DropdownMenuItem({ Text("Add SSH key to server") }, { menuFor = null; installFor = h }, leadingIcon = { Icon(Icons.Default.Key, null) })
                         DropdownMenuItem({ Text("Install AI tools") }, { menuFor = null; toolsFor = h }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) })
                         DropdownMenuItem({ Text("Duplicate") }, { menuFor = null; val c = h.copy(id = newId(), label = h.title + " copy")
                             Secrets.get(h.passwordAccount)?.let { Secrets.set(c.passwordAccount, it) }   // the password is stored per host id, so copy it too
+                            Secrets.get(h.desktopAccount)?.let { Secrets.set(c.desktopAccount, it) }
                             Vault.upsertHost(c) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
                         DropdownMenuItem({ Text("Delete") }, { menuFor = null; ask = DeleteQuestion("Delete host “${h.title}”?", "Its saved password is removed too. This can't be undone.") { Vault.deleteHost(h.id) } }, leadingIcon = { Icon(Icons.Default.Delete, null) })
                     }
@@ -327,13 +331,21 @@ private fun readText(from: java.io.InputStream): String? {
     var group by remember { mutableStateOf(initial.group) }; var keyId by remember { mutableStateOf(initial.keyId) }
     var jump by remember { mutableStateOf(initial.jumpHostId) }; var snippet by remember { mutableStateOf(initial.startupSnippetId) }
     var password by remember { mutableStateOf(Secrets.get(initial.passwordAccount) ?: "") }
+    var desktopPort by remember { mutableStateOf(initial.desktopPortNumber?.toString() ?: "") }; var quality by remember { mutableStateOf(RfbQuality.of(initial.desktopQuality)) }
+    var viewOnly by remember { mutableStateOf(initial.desktopViewOnly != false) }; var desktopSaved by remember { mutableStateOf(Secrets.get(initial.desktopAccount) != null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var undo by remember { mutableStateOf(false) }; var setUp by remember { mutableStateOf(DesktopSetupMemory.has(initial)) }
+    if (undo) { DesktopSetupScreen(initial, undo = true) { undo = false; setUp = DesktopSetupMemory.has(initial) }; return }
     fun save() {
         val hn = hostname.trim(); val p = port.trim().toIntOrNull()
         if (hn.isEmpty() || !hn.all { it.isLetterOrDigit() || it in ".-_:[]%" }) { error = "Enter a valid hostname or IP address."; return }
         if (p == null || p !in 1..65535) { error = "Port must be between 1 and 65535."; return }
-        Secrets.set(initial.passwordAccount, password.ifEmpty { null })
-        val h = initial.copy(label = label.trim(), hostname = hn, port = p, username = user.trim(), group = group.trim(), keyId = keyId, jumpHostId = jump, startupSnippetId = snippet)
+        val dp = desktopPort.trim().let { if (it.isEmpty()) null else it.toIntOrNull() ?: 0 }
+        if (dp != null && dp !in 1..65535) { error = "The desktop's port must be between 1 and 65535."; return }
+        Secrets.set(initial.passwordAccount, password.ifEmpty { null }); if (!desktopSaved) Secrets.set(initial.desktopAccount, null)
+        val h = initial.copy(desktopPort = dp ?: initial.desktopPort?.let { 0 },   // 0 and not null after it was set, so that clearing it syncs too
+            desktopQuality = if (quality == RfbQuality.of(initial.desktopQuality)) initial.desktopQuality else quality.label, desktopViewOnly = if (viewOnly == (initial.desktopViewOnly != false)) initial.desktopViewOnly else viewOnly,
+            label = label.trim(), hostname = hn, port = p, username = user.trim(), group = group.trim(), keyId = keyId, jumpHostId = jump, startupSnippetId = snippet)
         Vault.upsertHost(h); saved(h); onDone()
     }
     Scaffold(containerColor = Navy, topBar = { TopTitle(if (Vault.host(initial.id) == null) "New Host" else "Edit Host", onDone) { IconButton(::save) { Icon(Icons.Default.Check, "Save") } } }) { pad ->
@@ -350,6 +362,13 @@ private fun readText(from: java.io.InputStream): String? {
             OutlinedTextField(group, { group = it }, label = { Text("Group") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Picker("Jump host", listOf<Pair<String?, String>>(null to "None") + v.hosts.filter { it.id != initial.id }.map { it.id to it.title }, jump) { jump = it }
             Picker("Startup snippet", listOf<Pair<String?, String>>(null to "None") + v.snippets.map { it.id to it.name }, snippet) { snippet = it }
+            Section("Remote desktop")
+            Text("VNC over SSH. The desktop is only reachable on the server itself, never from the internet.", color = Muted, fontSize = 13.sp)
+            OutlinedTextField(desktopPort, { desktopPort = it }, label = { Text("Desktop port on the server") }, placeholder = { Text("Automatic (5901 or 5900)") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            Picker("Quality", RfbQuality.entries.map { it to it.label }, quality) { quality = it ?: RfbQuality.AUTO }
+            SwitchRow("Open as view only", viewOnly, "You watch. Taps and keys are sent only after you turn it off.") { viewOnly = it }
+            if (desktopSaved) TextButton({ desktopSaved = false }) { Text("Forget the desktop's password", color = Danger) }
+            if (setUp) TextButton({ undo = true }) { Text("Undo the desktop setup…", color = Danger) }
             Spacer(Modifier.height(40.dp))
         }
     }

@@ -15,6 +15,8 @@ object DesktopVaultAdapter : VaultAdapter {
     private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.ref(k: String) = id(s(k))
     private fun JsonObject.i(k: String, d: Int) = (this[k] as? JsonPrimitive)?.doubleOrNull?.toInt() ?: d
+    private fun JsonObject.num(k: String) = (this[k] as? JsonPrimitive)?.intOrNull
+    private fun JsonObject.flag(k: String) = (this[k] as? JsonPrimitive)?.booleanOrNull
     private fun JsonObject.b(k: String, d: Boolean) = (this[k] as? JsonPrimitive)?.booleanOrNull ?: d
     private fun id(x: String?) = x?.lowercase()?.ifBlank { null }
 
@@ -43,6 +45,8 @@ object DesktopVaultAdapter : VaultAdapter {
                 put("label", h.label); put("hostname", h.hostname); put("port", h.port); put("username", h.username)
                 str("groupId", gid[h.group]); str("keyId", id(h.keyId)); str("jumpHostId", id(h.jumpHostId)); str("startupSnippetId", id(h.startupSnippetId))
                 secret("password", h.passwordAccount); str("identityId", id(h.identityId))
+                // Only what was set, so a device that doesn't know them yet doesn't clear them.
+                h.desktopPort?.let { put("desktopPort", it) }; h.desktopViewOnly?.let { put("desktopViewOnly", it) }; h.desktopQuality?.let { put("desktopQuality", it) }
             }
         }
         s.keys.forEach { k ->
@@ -76,7 +80,7 @@ object DesktopVaultAdapter : VaultAdapter {
         for (r in records) {
             val d = r.data.takeIf { live(r) }
             when (r.kind) {
-                "host" -> secrets["host-pw-${r.id}"] = d?.s("password")
+                "host" -> { secrets["host-pw-${r.id}"] = d?.s("password"); if (r.deleted) secrets["host-vnc-${r.id}"] = null }
                 "identity" -> secrets["id-pw-${r.id}"] = d?.s("password")
                 "key" -> { secrets["key-${r.id}"] = d?.s("privateKey"); secrets["key-pp-${r.id}"] = d?.s("passphrase") }
             }
@@ -103,7 +107,8 @@ object DesktopVaultAdapter : VaultAdapter {
                         val old = s.hosts.firstOrNull { it.id.lowercase() == r.id }
                         Host(id = r.id, label = d!!.s("label") ?: "", hostname = d.s("hostname") ?: "", port = d.i("port", 22), username = d.s("username") ?: "",
                             keyId = d.ref("keyId"), jumpHostId = d.ref("jumpHostId"), group = d.ref("groupId")?.let { groups[it] ?: nameOf[it] } ?: "",
-                            startupSnippetId = d.ref("startupSnippetId"), lastConnected = old?.lastConnected, identityId = d.ref("identityId"))
+                            startupSnippetId = d.ref("startupSnippetId"), lastConnected = old?.lastConnected, identityId = d.ref("identityId"),
+                                desktopPort = d.num("desktopPort") ?: old?.desktopPort, desktopViewOnly = d.flag("desktopViewOnly") ?: old?.desktopViewOnly, desktopQuality = d.s("desktopQuality") ?: old?.desktopQuality)
                     } else null))
                     "key" -> s.copy(keys = s.keys.upsert({ it.id }, if (live(r)) SshKey(r.id, d!!.s("label") ?: "", d.s("type") ?: "", d.s("publicKey") ?: "") else null))
                     "identity" -> s.copy(identities = s.identities.upsert({ it.id }, if (live(r)) Identity(r.id, d!!.s("label") ?: "", d.s("username") ?: "", d.ref("keyId")) else null))

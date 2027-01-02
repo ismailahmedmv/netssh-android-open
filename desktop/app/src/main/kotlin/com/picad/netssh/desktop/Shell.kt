@@ -37,8 +37,8 @@ class WindowButtons(val maximized: Boolean, val minimize: () -> Unit, val maximi
     val settings = Vault.state.collectAsState().value.settings
     LaunchedEffect(settings) { app.apply(settings) }
     Column(Modifier.fillMaxSize().background(Ui.page)) {
-        WindowDraggableArea(Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { buttons.maximize() }) }) { TitleBar(app, buttons) }
-        Box(Modifier.weight(1f)) { app.active.let { t -> if (t == null) VaultScreen(app) else TerminalScreen(app, t) } }
+        if (!app.fullScreen) WindowDraggableArea(Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { buttons.maximize() }) }) { TitleBar(app, buttons) }
+        Box(Modifier.weight(1f)) { when (val t = app.active) { null -> VaultScreen(app); is Tab -> TerminalScreen(app, t); is DesktopTab -> key(t.id) { DesktopScreen(app, t.model) } } }
     }
     Dialogs(app, quit)
 }
@@ -47,10 +47,15 @@ class WindowButtons(val maximized: Boolean, val minimize: () -> Unit, val maximi
     Glyph(Icon.TERMINAL, 18.dp, Ui.accent); Txt("NET SSH", Modifier.padding(start = 10.dp, end = 18.dp), 13.sp, weight = FontWeight.SemiBold)
     Row(Modifier.weight(1f).fillMaxHeight(), Arrangement.spacedBy(2.dp), Alignment.Bottom) {
         Row(Modifier.weight(1f, false).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(2.dp), Alignment.Bottom) {
-            TabHead("Vault", app.active == null, Ui.page, Ui.ink, null, { app.select(null) }, null)
+            TabHead("Vault", app.active == null, Ui.page, Ui.ink, null, { app.select(null) }, close = null)
             app.tabs.forEach { t -> key(t.id) {
-                val up by t.session.status.collectAsState(); val theme = themeNamed(Vault.state.collectAsState().value.settings.theme)
-                TabHead(t.host.title, app.active === t, Color(theme.bg), if (theme.light) Ui.ink else Ui.Dark.ink, up, { app.select(t) }) { app.close(t) }
+                when (t) {
+                    is Tab -> {
+                        val up by t.session.status.collectAsState(); val theme = themeNamed(Vault.state.collectAsState().value.settings.theme)
+                        TabHead(t.host.title, app.active === t, Color(theme.bg), if (theme.light) Ui.ink else Ui.Dark.ink, up, { app.select(t) }) { app.close(t) }
+                    }
+                    is DesktopTab -> TabHead(t.host.title, app.active === t, Ui.Dark.panel, Ui.Dark.ink, t.model.status, { app.select(t) }, Icon.DESKTOP) { app.close(t) }
+                }
             } }
         }
         IconBtn(Icon.PLUS, "New tab", size = 34.dp, glyph = 14.dp) { app.show(Page.HOSTS) }
@@ -60,7 +65,7 @@ class WindowButtons(val maximized: Boolean, val minimize: () -> Unit, val maximi
     WindowButton(Icon.CLOSE, "Close", true, buttons.close)
 }
 
-@Composable private fun TabHead(title: String, on: Boolean, fill: Color, ink: Color, status: SessionStatus?, pick: () -> Unit, close: (() -> Unit)?) {
+@Composable private fun TabHead(title: String, on: Boolean, fill: Color, ink: Color, status: SessionStatus?, pick: () -> Unit, icon: Icon? = null, close: (() -> Unit)?) {
     val s = source(); val hover by s.collectIsHoveredAsState(); val view = remember { BringIntoViewRequester() }
     LaunchedEffect(on) { if (on) view.bringIntoView() }
     val shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
@@ -68,6 +73,7 @@ class WindowButtons(val maximized: Boolean, val minimize: () -> Unit, val maximi
         .hoverable(s).selectable(on, s, null, role = Role.Tab, onClick = pick).padding(start = if (close == null) 16.dp else 14.dp, end = if (close == null) 16.dp else 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         if (status != null) Box(Modifier.size(7.dp).clip(CircleShape).background(when (status) { SessionStatus.CONNECTED -> Color(0xFF22C55E); SessionStatus.CONNECTING -> Color(0xFFE0A800); else -> Ui.idle })
             .semantics { contentDescription = when (status) { SessionStatus.CONNECTED -> "Connected"; SessionStatus.CONNECTING -> "Connecting"; else -> "Disconnected" } })
+        if (icon != null) Glyph(icon, 14.dp, if (on) ink else Ui.soft)
         Txt(title, Modifier.weight(1f, false), 13.sp, if (on) ink else Ui.soft, if (on) FontWeight.SemiBold else FontWeight.Normal, lines = 1)
         if (close != null) Box(Modifier.size(20.dp)) { if (on || hover) IconBtn(Icon.CLOSE, "Close $title", dark = on && ink != Ui.ink, size = 20.dp, glyph = 10.dp, onClick = close) }
     }
@@ -111,14 +117,14 @@ class WindowButtons(val maximized: Boolean, val minimize: () -> Unit, val maximi
 // ---- Dialogs
 
 @Composable internal fun Dialogs(app: App, quit: () -> Unit) {
-    app.editing?.let { key(it) { HostEditor(app, it) { app.editing = null } } }
+    app.editing?.let { key(it) { HostEditor(app, it, { app.edited?.invoke() }) { app.editing = null; app.edited = null } } }
     app.installing?.let { (h, k) -> InstallKeyDialog(app, h, k) { app.installing = null } }
     app.closing?.let { t ->
-        Confirm("Close ${t.host.title}?", t.files?.closingWarning ?: "It is still connected. Programs running in this tab will stop.", "Close tab", true, onClose = { app.closing = null }) { app.closeNow(t) }
+        Confirm("Close ${t.host.title}?", (t as? Tab)?.files?.closingWarning ?: "It is still connected. Programs running in this tab will stop.", "Close tab", true, onClose = { app.closing = null }) { app.closeNow(t) }
     }
     if (app.quitting) {
         val n = app.tabs.count(app::busy)
-        Confirm("Close NET SSH?", app.tabs.firstNotNullOfOrNull { it.files?.closingWarning } ?: if (n == 1) "One connection is still open and will be closed." else "$n connections are still open and will be closed.",
+        Confirm("Close NET SSH?", app.tabs.firstNotNullOfOrNull { (it as? Tab)?.files?.closingWarning } ?: if (n == 1) "One connection is still open and will be closed." else "$n connections are still open and will be closed.",
             "Close", true, onClose = { app.quitting = false }, onOk = quit)
     }
     SyncDeleteQuestion()
