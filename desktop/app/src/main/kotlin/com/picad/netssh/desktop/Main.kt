@@ -46,8 +46,18 @@ fun main() {
     }) {
         LaunchedEffect(Unit) {
             window.minimumSize = Dimension(minOf(940, room.width), minOf(600, room.height))
-            window.addWindowListener(object : WindowAdapter() { override fun windowActivated(e: WindowEvent) = SyncCenter.kick() })
+            window.addWindowListener(object : WindowAdapter() {
+                override fun windowActivated(e: WindowEvent) = SyncCenter.kick()
+                override fun windowIconified(e: WindowEvent) { app.minimized = true }
+                override fun windowDeiconified(e: WindowEvent) { app.minimized = false }
+            })
+            window.addWindowFocusListener(object : WindowAdapter() { override fun windowLostFocus(e: WindowEvent) = app.away() })
         }
+        var before by remember { mutableStateOf<WindowPlacement?>(null) }
+        LaunchedEffect(app.fullScreen) {
+            if (app.fullScreen) { before = state.placement; state.placement = WindowPlacement.Fullscreen } else before?.let { state.placement = it; before = null }
+        }
+        LaunchedEffect(state.placement) { if (state.placement != WindowPlacement.Fullscreen && before != null) { before = null; app.fullScreen = false } }   // Windows can end it too
         Shell(app, WindowButtons(maximized = state.placement == WindowPlacement.Maximized, minimize = { state.isMinimized = true },
             maximize = { state.placement = if (state.placement == WindowPlacement.Maximized) WindowPlacement.Floating else { fitToScreen(window); WindowPlacement.Maximized } }, close = ::close), quit)
     }

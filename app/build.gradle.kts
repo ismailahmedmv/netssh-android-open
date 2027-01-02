@@ -15,7 +15,9 @@ android {
         targetSdk = 36
         // Google Play takes each number once. Test uploads from the public repo (play-internal.yml) set their own, higher one.
         versionCode = System.getenv("NETSSH_VERSION_CODE")?.toInt() ?: 2
-        versionName = "1.1"
+        versionName = "1.2"
+        // The build number that testers know: 1 again with every version. Empty in a build made by hand.
+        buildConfigField("String", "SHOWN_BUILD", "\"${System.getenv("NETSSH_BUILD") ?: ""}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The key for crash reports (CrashReporting.kt). To add your own, make app/sentry.properties with the line dsn=... (git ignores it),
         // or set SENTRY_DSN in the environment. Without one the app builds, never sends a report and doesn't show the switch.

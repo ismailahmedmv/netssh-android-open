@@ -1,0 +1,116 @@
+## install
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+SCREEN=:10|x11|XFCE|/home/me/.Xauthority
+=> install :10 XFCE /home/me/.Xauthority sudo env NEEDRESTART_MODE=l apt-get install --no-remove -y x11vnc admin
+## no rights
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+PACKAGES=apt-get
+SCREEN=:10|x11|XFCE|/home/me/.Xauthority
+=> install :10 XFCE /home/me/.Xauthority sudo env NEEDRESTART_MODE=l apt-get install --no-remove -y x11vnc
+## root
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=0
+PACKAGES=apt-get
+SCREEN=:10|x11|XFCE|/home/me/.Xauthority
+=> install :10 XFCE /home/me/.Xauthority env NEEDRESTART_MODE=l apt-get install --no-remove -y x11vnc admin
+## unknown system
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apk
+SCREEN=:10|x11|XFCE|/home/me/.Xauthority
+=> install :10 XFCE /home/me/.Xauthority ? admin
+## ready
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+X11VNC=1
+SCREEN=:10|x11|XFCE|/home/me/.Xauthority
+=> ready :10 XFCE /home/me/.Xauthority
+## the named desktop first
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+X11VNC=1
+SCREEN=:1|x11||
+SCREEN=:2|x11||/a b
+SCREEN=:2|x11|GNOME|
+=> ready :2 GNOME /a b
+## a screen that isn't a number
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+SCREEN=:1;reboot|x11|X|
+=> no desktop
+## wayland
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+SCREEN=:0|wayland|GNOME|
+SCREEN=:0|x11||
+=> wayland
+## no desktop
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+=> no desktop
+## shared
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+SCREEN=:10|x11|XFCE|/home/me/.Xauthority
+LISTEN=170D|0100007F
+LISTEN=170D|00000000000000000000000001000000
+=> shared 5901
+## shared and open
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+SCREEN=:10|x11|XFCE|/home/me/.Xauthority
+LISTEN=170C|00000000
+=> shared 5900 open
+## one of two addresses open
+OS=Linux
+DISTRO=Ubuntu 24.04.5 LTS
+ROOT=1000
+ADMIN=1
+PACKAGES=apt-get
+LISTEN=170D|0100007F
+LISTEN=170D|00000000000000000000000000000000
+=> shared 5901 open
+## mac on
+OS=Darwin
+ROOT=501
+LISTENS=*.5900
+=> shared 5900 open
+## mac off
+OS=Darwin
+ROOT=501
+=> mac off
+## something else
+OS=FreeBSD
+=> not supported
+## nothing
+=> not supported

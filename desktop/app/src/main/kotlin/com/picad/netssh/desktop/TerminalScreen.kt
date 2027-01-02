@@ -45,7 +45,7 @@ import javax.swing.JComponent
     if (still != null) Image(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
     else if (!covered) {
         SwingPanel(back, { app.deck.panel }, Modifier.fillMaxSize())   // the color shows until Swing has drawn; the default is white
-        LaunchedEffect(Unit) { app.active?.view?.focus() }
+        LaunchedEffect(Unit) { (app.active as? Tab)?.view?.focus() }
     }
 }
 

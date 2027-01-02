@@ -21,6 +21,9 @@ import kotlin.test.BeforeTest
 class TestApp : App() {
     val connected = mutableListOf<Pair<Host, Side>>()
     override fun connect(host: Host, side: Side) { connected += host to side }
+    /** Whether a desktop really opens. */
+    var desktops = false
+    override fun openDesktop(host: Host) { if (desktops) super.openDesktop(host) }
 }
 
 /** Shows one page without a window or a display, on an empty vault in a temporary folder. With NETSSH_SHOTS set, [shot] saves a picture. */

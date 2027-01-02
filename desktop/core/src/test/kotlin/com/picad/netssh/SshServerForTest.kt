@@ -7,11 +7,16 @@ import org.apache.sshd.server.Environment
 import org.apache.sshd.server.ExitCallback
 import org.apache.sshd.server.Signal
 import org.apache.sshd.server.SshServer
+import org.apache.sshd.server.auth.keyboard.InteractiveChallenge
+import org.apache.sshd.server.auth.keyboard.KeyboardInteractiveAuthenticator
+import org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory
 import org.apache.sshd.server.auth.password.PasswordAuthenticator
+import org.apache.sshd.server.auth.pubkey.UserAuthPublicKeyFactory
 import org.apache.sshd.server.channel.ChannelSession
 import org.apache.sshd.server.command.Command
 import org.apache.sshd.server.command.CommandFactory
 import org.apache.sshd.server.forward.AcceptAllForwardingFilter
+import org.apache.sshd.server.session.ServerSession
 import org.apache.sshd.server.shell.ShellFactory
 import org.apache.sshd.sftp.server.SftpSubsystemFactory
 import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory
@@ -58,6 +63,16 @@ class TestServer(vararg keys: KeyPair = arrayOf(hostKey), password: String? = "p
     val port get() = server.port
     fun host(id: String = newId(), keyId: String? = null, jump: String? = null, snippet: String? = null) =
         Host(id = id, label = "test", hostname = "127.0.0.1", port = port, username = "u", keyId = keyId, jumpHostId = jump, startupSnippetId = snippet)
+    /** Takes no plain password, only a key or answers to its own questions: one round of questions, which may be empty. Nothing at all: it refuses without asking. "pw" is the right answer to each. */
+    fun asks(round: List<String>?) = also {
+        server.userAuthFactories = listOf(UserAuthPublicKeyFactory.INSTANCE, UserAuthKeyboardInteractiveFactory.INSTANCE)
+        server.keyboardInteractiveAuthenticator = object : KeyboardInteractiveAuthenticator {
+            override fun generateChallenge(s: ServerSession, u: String, lang: String, sub: String) =
+                round?.let { r -> InteractiveChallenge().apply { interactionName = "Sign in"; interactionInstruction = ""; languageTag = ""; r.forEach { addPrompt(it, false) } } }
+            override fun authenticate(s: ServerSession, u: String, given: List<String>): Boolean { answers += given; return given == round!!.map { "pw" } }
+        }
+    }
+    val answers: MutableList<List<String>> = java.util.Collections.synchronizedList(mutableListOf())
     fun authorize(k: SshKey) { authorized.parentFile.mkdirs(); authorized.appendText(k.publicKey + "\n") }
     override fun close() { server.stop(true); home.deleteRecursively() }
 

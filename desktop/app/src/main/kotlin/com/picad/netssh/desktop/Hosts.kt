@@ -68,13 +68,13 @@ internal val Snapshot.groupNames get() = (hosts.map { it.group } + groups.values
 
     fun duplicate(h: Host) {
         val copy = h.copy(id = newId(), label = "${h.title} copy", lastConnected = null)
-        if (app.save { Secrets.set(copy.passwordAccount, Secrets.get(h.passwordAccount)); Vault.upsertHost(copy) }) pick(copy)
+        if (app.save { Secrets.setAll(mapOf(copy.passwordAccount to Secrets.get(h.passwordAccount), copy.desktopAccount to Secrets.get(h.desktopAccount))); Vault.upsertHost(copy) }) pick(copy)
     }
     fun delete(h: Host) {
         val at = shown.indexOfFirst { it.id == h.id }; val next = shown.getOrNull(at + 1) ?: shown.getOrNull(at - 1)
         if (app.save { Vault.deleteHost(h.id) } && picked == h.id) picked = next?.id
     }
-    fun actions(h: Host) = listOf(MenuItem("Connect") { app.connect(h) }, MenuItem("Edit") { app.editing = h }, MenuItem("Duplicate") { duplicate(h) }, MenuItem("SFTP") { app.connect(h, Side.SFTP) },
+    fun actions(h: Host) = listOf(MenuItem("Connect") { app.connect(h) }, MenuItem("Desktop") { app.openDesktop(h) }, MenuItem("SFTP") { app.connect(h, Side.SFTP) }, MenuItem("Edit") { app.editing = h }, MenuItem("Duplicate") { duplicate(h) },
         MenuItem("Add SSH key to server") { app.installing = h to null }, MenuItem("Delete", danger = true) { deleting = h })
     fun key(e: KeyEvent): Boolean {
         if (!focused || on == null || e.type != KeyEventType.KeyDown) return false   // a button inside the list has its own keys
@@ -126,7 +126,7 @@ internal val Snapshot.groupNames get() = (hosts.map { it.group } + groups.values
         }
         if (state.canScrollForward || state.canScrollBackward) VerticalScrollbar(rememberScrollbarAdapter(state), Modifier.matchParentSize().wrapContentWidth(Alignment.End).offset(x = 16.dp))
     }
-    if (shown.isNotEmpty()) Txt("Double-click a host to connect · Right-click for Edit, Duplicate, SFTP, Add SSH key to server", Modifier.padding(top = 18.dp), 12.sp, Ui.muted, lines = 1)
+    if (shown.isNotEmpty()) Txt("Double-click a host to connect · Right-click for Desktop, Edit, Duplicate, SFTP, Add SSH key to server", Modifier.padding(top = 18.dp), 12.sp, Ui.muted, lines = 1)
 
     if (quick) QuickConnect(app) { quick = false }
     deleting?.let { h -> Confirm("Delete ${h.title}?", "Its saved password and its port forwards are deleted too.", "Delete", true, onClose = { deleting = null }) { delete(h) } }

@@ -11,6 +11,7 @@ local.properties
 .claude/settings.local.json
 *.log
 build-emulator/
+__pycache__/
 
 # fetched by scripts/get-terminal-jar.py
 app/libs/*.jar

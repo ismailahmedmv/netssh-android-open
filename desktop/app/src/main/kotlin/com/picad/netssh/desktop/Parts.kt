@@ -104,9 +104,9 @@ enum class Kind(val filled: Boolean) { PLAIN(false), PRIMARY(true), DANGER(true)
 }
 
 /** The switch of the Sync screen, as a whole row. */
-@Composable fun SwitchRow(text: String, on: Boolean, hint: String? = null, enabled: Boolean = true, set: (Boolean) -> Unit) {
+@Composable fun SwitchRow(text: String, on: Boolean, hint: String? = null, enabled: Boolean = true, pad: Dp = 12.dp, set: (Boolean) -> Unit) {
     val s = source()
-    Row(Modifier.fillMaxWidth().toggleable(on, s, null, enabled, Role.Switch, set).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(on, s, null, enabled, Role.Switch, set).padding(vertical = pad), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Txt(text); if (hint != null) Txt(hint, Modifier.padding(top = 3.dp), 12.sp, Ui.muted) }
         Knob(on, s, Modifier.padding(start = 16.dp))
     }

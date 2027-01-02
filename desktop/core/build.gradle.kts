@@ -7,7 +7,7 @@ sourceSets {
     test { resources.srcDir("../../app/src/test/resources") }
 }
 val shared by tasks.registering(Sync::class) {
-    from("../../app/src/main/java") { for (f in listOf("SyncV2", "KeyGen", "SftpFiles", "SshLogin", "KeyInstaller", "Address")) include("com/picad/netssh/$f.kt") }
+    from("../../app/src/main/java") { for (f in listOf("SyncV2", "KeyGen", "SftpFiles", "SshLogin", "KeyInstaller", "Address", "Rfb", "RemoteDesktop", "DesktopCheck", "DesktopSetup")) include("com/picad/netssh/$f.kt") }
     into(layout.buildDirectory.dir("shared"))
 }
 tasks.named("compileKotlin") { dependsOn(shared) }

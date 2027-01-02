@@ -27,6 +27,8 @@ object AndroidVaultAdapter : VaultAdapter {
     private fun JsonObjectBuilder.str(k: String, v: String?) { put(k, v?.let(::JsonPrimitive) ?: JsonNull) }
     private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
     private fun JsonObject.i(k: String, d: Int) = (this[k] as? JsonPrimitive)?.intOrNull ?: d
+    private fun JsonObject.num(k: String) = (this[k] as? JsonPrimitive)?.intOrNull
+    private fun JsonObject.flag(k: String) = (this[k] as? JsonPrimitive)?.booleanOrNull
     private fun JsonObject.b(k: String, d: Boolean) = (this[k] as? JsonPrimitive)?.booleanOrNull ?: d
     private fun id(x: String?) = x?.lowercase()
 
@@ -45,6 +47,8 @@ object AndroidVaultAdapter : VaultAdapter {
                 put("label", h.label); put("hostname", h.hostname); put("port", h.port); put("username", h.username)
                 str("groupId", gid[h.group]); str("keyId", id(h.keyId)); str("jumpHostId", id(h.jumpHostId)); str("startupSnippetId", id(h.startupSnippetId))
                 str("password", Secrets.get(h.passwordAccount)); str("identityId", id(h.identityId))
+                // Only what was set, so a device that doesn't know them yet doesn't clear them.
+                h.desktopPort?.let { put("desktopPort", it) }; h.desktopViewOnly?.let { put("desktopViewOnly", it) }; h.desktopQuality?.let { put("desktopQuality", it) }
             }
         }
         s.keys.forEach { k ->
@@ -76,7 +80,7 @@ object AndroidVaultAdapter : VaultAdapter {
         for (r in records) {
             val d = r.data
             when (r.kind) {
-                "host" -> Secrets.set("host-pw-${r.id}", if (r.deleted || d == null) null else d.s("password"))
+                "host" -> { Secrets.set("host-pw-${r.id}", if (r.deleted || d == null) null else d.s("password")); if (r.deleted) Secrets.set("host-vnc-${r.id}", null) }
                 "identity" -> Secrets.set("id-pw-${r.id}", if (r.deleted || d == null) null else d.s("password"))
                 "key" -> if (r.deleted || d == null) { Secrets.set("key-${r.id}", null); Secrets.set("key-pp-${r.id}", null) }
                          else { Secrets.set("key-${r.id}", d.s("privateKey")); Secrets.set("key-pp-${r.id}", d.s("passphrase")) }
@@ -108,7 +112,8 @@ object AndroidVaultAdapter : VaultAdapter {
                             val old = s.hosts.firstOrNull { it.id.lowercase() == r.id }
                             Host(id = r.id, label = d!!.s("label") ?: "", hostname = d.s("hostname") ?: "", port = d.i("port", 22), username = d.s("username") ?: "",
                                 keyId = d.s("keyId"), jumpHostId = d.s("jumpHostId"), group = d.s("groupId")?.let { groups[it] } ?: "",
-                                startupSnippetId = d.s("startupSnippetId"), lastConnected = old?.lastConnected, identityId = d.s("identityId"))
+                                startupSnippetId = d.s("startupSnippetId"), lastConnected = old?.lastConnected, identityId = d.s("identityId"),
+                                desktopPort = d.num("desktopPort") ?: old?.desktopPort, desktopViewOnly = d.flag("desktopViewOnly") ?: old?.desktopViewOnly, desktopQuality = d.s("desktopQuality") ?: old?.desktopQuality)
                         } else null))
                         "key" -> s.copy(keys = s.keys.upsert({ it.id }, if (live(r)) SshKey(r.id, d!!.s("label") ?: "", d.s("type") ?: "", d.s("publicKey") ?: "") else null))
                         "identity" -> s.copy(identities = s.identities.upsert({ it.id }, if (live(r)) Identity(r.id, d!!.s("label") ?: "", d.s("username") ?: "", d.s("keyId")) else null))
